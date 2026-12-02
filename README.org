@@ -40,6 +40,9 @@ headers: ~dnf install systemd-devel~, or ~apt install libudev-dev~.
 go install github.com/frecks/gbmonctl@latest
 #+end_src
 
+Until [[https://github.com/frecks/gbmonctl/pull/1][pull request #1]] is merged, install its branch instead:
+~go install github.com/frecks/gbmonctl@m34wq-full-controls~.
+
 On Linux, only ~root~ can open the device until a udev rule gives you access.
 Copy ~99-gigabyte-monitor.rules~ to ~/etc/udev/rules.d/~ and replug the
 monitor's USB cable. The rule's ~uaccess~ tag only works if the file's number

@@ -1,4 +1,4 @@
-module github.com/kelvie/gbmonctl
+module github.com/frecks/gbmonctl
 
 go 1.23
 

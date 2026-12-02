@@ -1,0 +1,393 @@
+package main
+
+// The properties gbmonctl knows, grouped like the monitor's on-screen menu.
+//
+// Sources:
+//   - gbmonctl: kelvie/gbmonctl, written for the M32U, and its contributors.
+//   - megabyte: rimexe0/megabyte (MIT), from OSD Sidekick, tested on an M28U.
+//   - MCCS: the standard VCP codes, listed in the monitor's capabilities.
+//   - M34WQ: found by scanning an M34WQ while changing its menu.
+//
+// What a given model was seen to do is in modelNotes, at the end.
+
+import (
+	"fmt"
+	"sort"
+	"strings"
+)
+
+// Access says how a property can be used.
+type Access int
+
+const (
+	RW      Access = iota // read and write
+	RO                    // read only
+	WO                    // write only: the monitor stores it but doesn't report it
+	Command               // write only, and an action rather than a stored value
+)
+
+func (a Access) String() string {
+	return [...]string{"rw", "read", "write", "command"}[a]
+}
+
+// Format says how a value is written and shown.
+type Format int
+
+const (
+	Number Format = iota
+	Pair          // two bytes, written "hi,lo"
+	Time          // two bytes, minutes and seconds, written "mm:ss"
+	Hex           // a number best read in hexadecimal, such as a firmware version
+	Text          // a string, read only
+	Dash          // a signed number sent as 4 bytes, for the Dashboard
+)
+
+// Status says how much is known about a property on one model.
+type Status int
+
+const (
+	Untested Status = iota // named by a source, not checked on this model
+	Answers                // the model answers to the code, with a plausible range
+	Tested                 // written on this model, and the effect seen or read back
+)
+
+func (s Status) String() string {
+	return [...]string{"untested", "answers", "tested"}[s]
+}
+
+// Need is a precondition: another property must (or must not) have one of
+// some values for this one to work.
+type Need struct {
+	Prop   string
+	Values []int
+	Not    bool
+	Why    string
+}
+
+type Property struct {
+	Name    string
+	Aliases []string
+	Code    uint16
+	Group   string
+	Desc    string
+	Access  Access
+	Format  Format
+	Min     int
+	Max     int      // 0 means use the maximum the monitor reports
+	Values  []string // labels for 0, 1, 2 ...; "" for a value without a label
+	Scale   int      // the monitor reports (the written value + Offset) times Scale
+	Offset  int
+	Needs   []Need
+	Hazard  string // why a write needs -force; empty if it doesn't
+	Source  string
+	// Status and Note come from modelNotes for the detected model.
+	Status Status
+	Note   string
+}
+
+// Restorable says whether dump saves the property and restore writes it.
+func (p Property) Restorable() bool {
+	return p.Access == RW && p.Hazard == "" && p.Format != Text
+}
+
+var onOff = []string{"off", "on"}
+var inputs = []string{"hdmi1", "hdmi2", "dp", "type-c"}
+
+var pipOn = Need{Prop: "pip-mode", Values: []int{0}, Not: true, Why: "only while PIP or PbP is on"}
+var pipOnly = Need{Prop: "pip-mode", Values: []int{1}, Why: "only in PIP mode"}
+
+// e0 40 to 48 are the Dashboard's items, according to megabyte, which reads
+// them as 0 or 1. On an M34WQ, each reads a different power of 2, from 256 for
+// 40 to 128 for 48, and 41 took a write of 0 and then 1. Until that's
+// understood they're left out, but can be used by number.
+//
+// Codes on M34WQ with no known meaning yet. The scan finds them; learn can
+// help to name them: e0 68, 6a, 6e, 70, 71, 72, and 73 to 7e, which alternate
+// 100 and 50 and look like six-axis colour hue and saturation.
+
+var baseProps = []Property{
+	// KVM
+	{Name: "kvm-switch", Code: 0xe069, Group: "KVM", Access: Command, Values: []string{"usb-b", "type-c"},
+		Desc: "Gives the monitor's USB hub to the USB-B or the Type-C upstream. The video input stays. Always reads 0", Source: "gbmonctl"},
+	{Name: "kvm-usb-b-input", Code: 0xe06b, Group: "KVM", Access: RW, Values: inputs,
+		Desc: "KVM Wizard: the video input paired with the USB-B upstream", Source: "megabyte"},
+	{Name: "kvm-type-c-input", Code: 0xe06c, Group: "KVM", Access: RW, Values: inputs,
+		Desc: "KVM Wizard: the video input paired with the Type-C upstream", Source: "megabyte"},
+
+	// Game Assist
+	{Name: "timer", Code: 0xe023, Group: "Game Assist", Access: RW, Values: []string{"off", "up", "down"},
+		Desc: "Gaming timer: off, count up, or count down", Source: "gbmonctl"},
+	{Name: "timer-set", Code: 0xe026, Group: "Game Assist", Access: WO, Format: Time, Max: 0x633c,
+		Desc: "The countdown's starting time, mm:ss", Source: "gbmonctl"},
+	{Name: "timer-pause", Code: 0xe027, Group: "Game Assist", Access: RW, Values: []string{"paused", "running"},
+		Desc: "Pauses or resumes the timer", Source: "gbmonctl"},
+	{Name: "timer-value", Code: 0xe025, Group: "Game Assist", Access: RO,
+		Desc: "The timer's current value", Source: "megabyte"},
+	{Name: "counter", Code: 0xe028, Group: "Game Assist", Access: RW, Values: onOff,
+		Desc: "Shows the gaming counter", Source: "gbmonctl"},
+	{Name: "count", Code: 0xe02a, Group: "Game Assist", Access: WO, Max: 99,
+		Desc: "Sets the counter. Read it with counter-value", Source: "gbmonctl"},
+	{Name: "counter-value", Code: 0xe029, Group: "Game Assist", Access: RO,
+		Desc: "The counter's current value", Source: "megabyte"},
+	{Name: "refresh", Aliases: []string{"refresh-rate"}, Code: 0xe022, Group: "Game Assist", Access: RW, Values: onOff,
+		Desc: "Shows the refresh rate on screen", Source: "gbmonctl"},
+	{Name: "timer-location", Aliases: []string{"info-location"}, Code: 0xe02b, Group: "Game Assist", Access: RW, Format: Pair,
+		Desc: "Where the timer, counter, and refresh rate appear: x,y with x 0 left or 1 right and y 0 top, 1 centre, or 2 bottom", Source: "gbmonctl"},
+	{Name: "crosshair", Code: 0xe037, Group: "Game Assist", Access: RW, Max: 4,
+		Desc: "0 is off, 1 to 4 choose a crosshair", Source: "gbmonctl"},
+
+	// Dashboard
+	{Name: "dashboard", Code: 0xe018, Group: "Dashboard", Access: RW, Values: onOff,
+		Desc: "Shows the Dashboard, which displays values that the computer sends", Source: "megabyte"},
+	{Name: "dashboard-location", Code: 0xe019, Group: "Dashboard", Access: RW, Max: 1,
+		Desc: "Where the Dashboard appears", Source: "megabyte"},
+	{Name: "dash-cpu-temp", Code: 0xe01a, Group: "Dashboard", Access: WO, Format: Dash, Desc: "CPU temperature to show", Source: "megabyte"},
+	{Name: "dash-cpu-freq", Code: 0xe01b, Group: "Dashboard", Access: WO, Format: Dash, Desc: "CPU frequency to show", Source: "megabyte"},
+	{Name: "dash-cpu-fan", Code: 0xe01c, Group: "Dashboard", Access: WO, Format: Dash, Desc: "CPU fan speed to show", Source: "megabyte"},
+	{Name: "dash-cpu-usage", Code: 0xe01d, Group: "Dashboard", Access: WO, Format: Dash, Desc: "CPU use to show", Source: "megabyte"},
+	{Name: "dash-gpu-temp", Code: 0xe01e, Group: "Dashboard", Access: WO, Format: Dash, Desc: "GPU temperature to show", Source: "megabyte"},
+	{Name: "dash-gpu-freq", Code: 0xe01f, Group: "Dashboard", Access: WO, Format: Dash, Desc: "GPU frequency to show", Source: "megabyte"},
+	{Name: "dash-gpu-fan", Code: 0xe020, Group: "Dashboard", Access: WO, Format: Dash, Desc: "GPU fan speed to show", Source: "megabyte"},
+	{Name: "dash-gpu-usage", Code: 0xe021, Group: "Dashboard", Access: WO, Format: Dash, Desc: "GPU use to show", Source: "megabyte"},
+	{Name: "dash-mouse-dpi", Code: 0xe04a, Group: "Dashboard", Access: WO, Max: 0xffff, Desc: "Mouse DPI to show", Source: "megabyte"},
+
+	// Gaming
+	{Name: "aim-stabilizer", Code: 0xe00a, Group: "Gaming", Access: RW, Values: onOff,
+		Needs: []Need{{Prop: "freesync", Values: []int{0}, Why: "only while FreeSync is off"}},
+		Desc:  "Aim Stabilizer Sync: reduces motion blur", Source: "megabyte"},
+	{Name: "black-equalizer", Code: 0xe002, Group: "Gaming", Access: RW, Max: 20,
+		Desc: "Brightens dark areas", Source: "megabyte"},
+	{Name: "super-resolution", Code: 0xe00d, Group: "Gaming", Access: RW,
+		Desc: "Sharpens low-resolution images. 0 is off", Source: "megabyte"},
+	{Name: "overdrive", Code: 0xe009, Group: "Gaming", Access: RW,
+		Desc: "Response time. 0 is off; the other levels depend on the model", Source: "megabyte"},
+	{Name: "freesync", Code: 0xe00c, Group: "Gaming", Access: RW, Values: onOff,
+		Desc: "AMD FreeSync. Turning it on turns Aim Stabilizer off", Source: "megabyte"},
+
+	// Picture
+	{Name: "picture-mode", Code: 0xe02c, Group: "Picture", Access: RW,
+		Desc: "Picture mode, such as Standard, FPS, or Custom 1. The numbering depends on the model", Source: "megabyte"},
+	{Name: "brightness", Code: 0x10, Group: "Picture", Access: RW, Max: 100, Source: "MCCS"},
+	{Name: "contrast", Code: 0x12, Group: "Picture", Access: RW, Max: 100, Source: "MCCS"},
+	{Name: "sharpness", Code: 0x87, Group: "Picture", Access: RW, Max: 10, Source: "MCCS"},
+	{Name: "gamma", Code: 0xe007, Group: "Picture", Access: RW, Values: []string{"off"},
+		Desc: "Gamma: off, or 1 to 5", Source: "megabyte"},
+	{Name: "colour-mode", Aliases: []string{"color-temperature", "colour-temperature"}, Code: 0xe003, Group: "Picture", Access: RW,
+		Values: []string{"cool", "normal", "warm", "user"},
+		Desc:   "Colour temperature. user uses rgb-red, rgb-green, and rgb-blue", Source: "gbmonctl"},
+	{Name: "rgb-red", Code: 0xe004, Group: "Picture", Access: RW, Max: 100,
+		Needs: []Need{{Prop: "colour-mode", Values: []int{3}, Why: "only while colour-mode is user"}}, Source: "gbmonctl"},
+	{Name: "rgb-green", Code: 0xe005, Group: "Picture", Access: RW, Max: 100,
+		Needs: []Need{{Prop: "colour-mode", Values: []int{3}, Why: "only while colour-mode is user"}}, Source: "gbmonctl"},
+	{Name: "rgb-blue", Code: 0xe006, Group: "Picture", Access: RW, Max: 100,
+		Needs: []Need{{Prop: "colour-mode", Values: []int{3}, Why: "only while colour-mode is user"}}, Source: "gbmonctl"},
+	{Name: "colour-vibrance", Aliases: []string{"color-vibrance"}, Code: 0xe008, Group: "Picture", Access: RW, Max: 20, Source: "megabyte"},
+	{Name: "low-blue-light", Code: 0xe00b, Group: "Picture", Access: RW, Max: 10,
+		Desc: "Blue light reduction. 0 means no reduction", Source: "gbmonctl"},
+	{Name: "reset-picture", Code: 0xe04c, Group: "Picture", Access: Command, Min: 1, Max: 1,
+		Hazard: "it resets every setting of the current picture mode", Desc: "Resets the current picture mode", Source: "megabyte"},
+	{Name: "hdr", Code: 0xe053, Group: "Picture", Access: RO, Desc: "HDR state", Source: "megabyte"},
+
+	// Display
+	{Name: "input", Code: 0xe02d, Group: "Display", Access: RW, Values: inputs,
+		Desc: "The video input. Unlike input-source, it can be read", Source: "megabyte"},
+	{Name: "input-source", Code: 0x60, Group: "Display", Access: Command, Max: 0xff,
+		Desc: "Standard input select: 0x0f DisplayPort, 0x11 HDMI 1, 0x12 HDMI 2, 0x1b Type-C. USB follows the KVM Wizard pairing. Doesn't read back reliably", Source: "MCCS"},
+
+	// PIP/PBP
+	{Name: "pip-mode", Code: 0xe00e, Group: "PIP/PBP", Access: RW, Values: []string{"off", "pip", "pbp"}, Source: "megabyte"},
+	{Name: "pip-source", Code: 0xe00f, Group: "PIP/PBP", Access: RW, Needs: []Need{pipOn},
+		Desc: "The input in the PIP window or the right PbP half", Source: "megabyte"},
+	{Name: "pip-size", Code: 0xe014, Group: "PIP/PBP", Access: RW, Needs: []Need{pipOnly}, Source: "megabyte"},
+	{Name: "pip-location", Code: 0xe015, Group: "PIP/PBP", Access: RW, Needs: []Need{pipOnly}, Source: "megabyte"},
+	{Name: "display-switch", Code: 0xe010, Group: "PIP/PBP", Access: Command, Min: 1, Max: 1, Needs: []Need{pipOn},
+		Desc: "Swaps the two pictures", Source: "megabyte"},
+	{Name: "audio-switch", Code: 0xe013, Group: "PIP/PBP", Access: Command, Min: 1, Max: 1, Needs: []Need{pipOn},
+		Desc: "Swaps which picture's sound plays", Source: "megabyte"},
+	{Name: "audio-source", Code: 0xe02e, Group: "PIP/PBP", Access: RW, Values: []string{"main", "pip", "auto"},
+		Desc: "Which picture's sound plays", Source: "megabyte"},
+
+	// System
+	{Name: "volume", Code: 0x62, Group: "System", Access: RW, Max: 100, Source: "gbmonctl"},
+	{Name: "osd-transparency", Code: 0xe02f, Group: "System", Access: RW, Source: "megabyte"},
+	{Name: "osd-time", Code: 0xe030, Group: "System", Access: RW, Scale: 5, Offset: 1,
+		Desc: "How long the menu stays: 0 to 5 for 5 to 30 seconds. Reads back in seconds", Source: "megabyte"},
+	{Name: "osd-language", Code: 0xcc, Group: "System", Access: RW, Format: Hex,
+		Desc: "MCCS language code: 0x01 Chinese (traditional), 0x02 English, 0x03 French, 0x04 German, 0x06 Japanese, 0x0a Spanish, 0x0d Chinese (simplified)", Source: "MCCS"},
+	{Name: "led", Code: 0xe031, Group: "System", Access: RW, Values: []string{"on", "off", "standby"},
+		Desc: "Power LED: always on, always off, or on only in standby", Source: "megabyte"},
+	{Name: "quick-switch-up", Code: 0xe032, Group: "System", Access: RW, Values: quickSwitch, Source: "megabyte"},
+	{Name: "quick-switch-down", Code: 0xe033, Group: "System", Access: RW, Values: quickSwitch, Source: "megabyte"},
+	{Name: "quick-switch-right", Code: 0xe034, Group: "System", Access: RW, Values: quickSwitch, Source: "megabyte"},
+	{Name: "quick-switch-left", Code: 0xe035, Group: "System", Access: RW, Values: quickSwitch, Source: "megabyte"},
+	{Name: "osd-lock", Code: 0xca, Group: "System", Access: RW, Hazard: "it can lock the monitor's buttons",
+		Desc: "MCCS OSD and button control", Source: "MCCS"},
+	{Name: "power-mode", Code: 0xd6, Group: "System", Access: RW, Hazard: "it can turn the monitor off",
+		Desc: "MCCS power mode: 1 on, 4 off", Source: "MCCS"},
+	{Name: "factory-reset", Code: 0x04, Group: "System", Access: Command, Min: 1, Max: 1,
+		Hazard: "it resets every setting, including the KVM pairing", Source: "MCCS"},
+	{Name: "reset-colour", Code: 0x08, Group: "System", Access: Command, Min: 1, Max: 1,
+		Hazard: "it resets the colour settings", Source: "MCCS"},
+
+	// Standard colour controls, as the monitor's capabilities list them.
+	{Name: "colour-preset", Code: 0x14, Group: "Colour (MCCS)", Access: RW, Format: Hex,
+		Desc: "MCCS colour preset: 0x01 sRGB, 0x02 native, 0x04 5000 K, 0x05 6500 K, 0x06 7500 K, 0x08 9300 K, 0x0b user 1", Source: "MCCS"},
+	{Name: "gain-red", Code: 0x16, Group: "Colour (MCCS)", Access: RW, Source: "MCCS"},
+	{Name: "gain-green", Code: 0x18, Group: "Colour (MCCS)", Access: RW, Source: "MCCS"},
+	{Name: "gain-blue", Code: 0x1a, Group: "Colour (MCCS)", Access: RW, Source: "MCCS"},
+
+	// Joystick
+	{Name: "press-center", Code: 0xe05f, Group: "Joystick", Access: Command, Min: 1, Max: 1,
+		Hazard: "it presses the joystick; centre then down is power off", Source: "megabyte"},
+	{Name: "press-up", Code: 0xe060, Group: "Joystick", Access: Command, Min: 1, Max: 1, Hazard: "it presses the joystick", Source: "megabyte"},
+	{Name: "press-down", Code: 0xe061, Group: "Joystick", Access: Command, Min: 1, Max: 1, Hazard: "it presses the joystick; centre then down is power off", Source: "megabyte"},
+	{Name: "press-right", Code: 0xe062, Group: "Joystick", Access: Command, Min: 1, Max: 1, Hazard: "it presses the joystick", Source: "megabyte"},
+	{Name: "press-left", Code: 0xe063, Group: "Joystick", Access: Command, Min: 1, Max: 1, Hazard: "it presses the joystick", Source: "megabyte"},
+
+	// Information
+	{Name: "model", Code: 0xe05e, Group: "Information", Access: RO, Format: Text, Source: "megabyte"},
+	{Name: "firmware", Code: 0xe038, Group: "Information", Access: RO, Format: Hex, Source: "megabyte"},
+}
+
+// quickSwitch is the order of the functions in the Quick Switch menu.
+var quickSwitch = []string{"aim-stabilizer", "black-equalizer", "low-blue-light", "volume", "input", "contrast", "brightness", "picture-mode"}
+
+// refused are codes gbmonctl never writes, even by number.
+var refused = map[uint16]string{
+	0xe0d0: "firmware flashing",
+}
+
+// modelNote records what a property was seen to do on one model.
+type modelNote struct {
+	Status     Status
+	Max        int      // overrides Max, when the model's range differs
+	Values     []string // overrides Values
+	NoReadBack bool     // the model takes writes, but always reports the same value
+	Note       string
+}
+
+// modelNotes are per model, keyed by the model name the monitor reports in
+// e0 5e. An M34WQ was scanned on 2026-12-02: 68 sub-addresses of e0 answer.
+var modelNotes = map[string]map[string]modelNote{
+	"M34WQ": {
+		"kvm-switch":         {Status: Tested, Note: "0 and 1 each tested from both upstreams; the hub reconnects on the other cable within a second"},
+		"kvm-usb-b-input":    {Status: Answers, Note: "matched the KVM Wizard setting"},
+		"kvm-type-c-input":   {Status: Answers, Note: "matched the KVM Wizard setting"},
+		"timer":              {Status: Answers},
+		"timer-pause":        {Status: Answers},
+		"timer-value":        {Status: Answers, Note: "reports a maximum of 9960, perhaps minutes*100+seconds"},
+		"counter":            {Status: Answers},
+		"counter-value":      {Status: Answers, Note: "maximum 100"},
+		"refresh":            {Status: Tested},
+		"timer-location":     {Status: Answers, NoReadBack: true, Note: "always reads 0,1 with a maximum of 0,18, even after writes and with the overlay on; whether writes move it isn't known"},
+		"crosshair":          {Status: Answers},
+		"dashboard":          {Status: Answers},
+		"dashboard-location": {Status: Answers},
+		"aim-stabilizer":     {Status: Answers},
+		"black-equalizer":    {Status: Answers, Note: "matches the menu"},
+		"super-resolution":   {Status: Answers, Note: "0 to 4"},
+		"overdrive":          {Status: Answers, Note: "0 to 4"},
+		"freesync":           {Status: Answers},
+		"picture-mode":       {Status: Answers, Note: "0 to 9; the menu has Standard, FPS, RTS/RPG, Movie, Reader, sRGB, and Custom 1 to 3"},
+		"brightness":         {Status: Answers},
+		"contrast":           {Status: Answers},
+		"sharpness":          {Status: Answers},
+		"gamma":              {Status: Answers, Note: "matches the menu"},
+		"colour-mode":        {Status: Answers, Max: 4, Values: []string{"cool", "normal", "warm", "user", ""}, Note: "has a fifth value, 4, not yet named"},
+		"rgb-red":            {Status: Answers},
+		"rgb-green":          {Status: Answers},
+		"rgb-blue":           {Status: Answers},
+		"colour-vibrance":    {Status: Answers},
+		"low-blue-light":     {Status: Answers},
+		"hdr":                {Status: Answers, Note: "maximum 4"},
+		"input":              {Status: Answers, Note: "read dp while showing DisplayPort"},
+		"input-source":       {Status: Tested, Note: "0x0f and 0x11 tested; reads 0 whatever the input"},
+		"pip-mode":           {Status: Tested},
+		"pip-source":         {Status: Answers, Max: 2, Values: []string{}, Note: "maximum 2, so the numbering differs from megabyte's four inputs"},
+		"pip-size":           {Status: Answers, Note: "0 to 2"},
+		"pip-location":       {Status: Answers, Note: "0 to 3"},
+		"audio-source":       {Status: Answers},
+		"osd-transparency":   {Status: Tested, Note: "0 to 5"},
+		"osd-time":           {Status: Tested},
+		"led":                {Status: Tested},
+		"volume":             {Status: Answers},
+		"osd-language":       {Status: Answers},
+		"osd-lock":           {Status: Answers, Note: "reads 1 of 2"},
+		"power-mode":         {Status: Answers},
+		"colour-preset":      {Status: Answers, Note: "read 0x6, 7500 K, while colour-mode was normal"},
+		"gain-red":           {Status: Answers, Note: "reads 120 to 128 with a maximum of 100, so the range is unclear"},
+		"gain-green":         {Status: Answers, Note: "reads 120 to 128 with a maximum of 100, so the range is unclear"},
+		"gain-blue":          {Status: Answers, Note: "reads 120 to 128 with a maximum of 100, so the range is unclear"},
+		"quick-switch-up":    {Status: Answers, Note: "matched the default, black-equalizer"},
+		"quick-switch-down":  {Status: Answers, Note: "matched the default, picture-mode"},
+		"quick-switch-right": {Status: Answers},
+		"quick-switch-left":  {Status: Answers, Note: "matched the default, volume"},
+		"model":              {Status: Tested},
+		"firmware":           {Status: Answers},
+	},
+}
+
+// propsFor returns the property table, with the notes for model applied.
+func propsFor(model string) []Property {
+	notes := modelNotes[model]
+	out := make([]Property, len(baseProps))
+	for i, p := range baseProps {
+		if n, ok := notes[p.Name]; ok {
+			p.Status = n.Status
+			p.Note = n.Note
+			if n.Max != 0 {
+				p.Max = n.Max
+			}
+			if n.Values != nil {
+				p.Values = n.Values
+			}
+			if n.NoReadBack && p.Access == RW {
+				p.Access = WO
+			}
+		}
+		out[i] = p
+	}
+	return out
+}
+
+// lookup finds a property by name or alias.
+func lookup(props []Property, name string) (Property, bool) {
+	name = strings.ToLower(name)
+	for _, p := range props {
+		if p.Name == name {
+			return p, true
+		}
+		for _, a := range p.Aliases {
+			if a == name {
+				return p, true
+			}
+		}
+	}
+	return Property{}, false
+}
+
+// rawProperty is a property for a code given by number, such as 0xe068.
+func rawProperty(props []Property, code uint16) Property {
+	for _, p := range props {
+		if p.Code == code {
+			return p
+		}
+	}
+	return Property{Name: fmt.Sprintf("%#x", code), Code: code, Access: RW, Max: 0xffff}
+}
+
+// groups returns the groups in table order.
+func groups(props []Property) []string {
+	seen := map[string]int{}
+	for i, p := range props {
+		if _, ok := seen[p.Group]; !ok {
+			seen[p.Group] = i
+		}
+	}
+	gs := make([]string, 0, len(seen))
+	for g := range seen {
+		gs = append(gs, g)
+	}
+	sort.Slice(gs, func(i, j int) bool { return seen[gs[i]] < seen[gs[j]] })
+	return gs
+}

@@ -1,287 +1,443 @@
 package main
 
 import (
-	"encoding/binary"
 	"encoding/hex"
+	"errors"
 	"flag"
 	"fmt"
 	"log"
 	"os"
+	"strconv"
 	"strings"
-
-	"github.com/sstallion/go-hid"
 )
 
-func checksum(msg []byte) byte {
-	var checksumLower uint8 = 0x6
-	for _, b := range msg {
-		checksumLower ^= b
-	}
-	checksumLower &= 0xf
-	return checksumLower + (msg[len(msg)-1]^0xc0)&0xf0
-}
+const usage = `gbmonctl reads and changes settings on Gigabyte monitors over their USB
+control device (Realtek 0bda:1100), the channel OSD Sidekick uses.
 
-type Property struct {
-	Name        string
-	Description string
-	Min         uint16
-	Max         uint16
-	Value       uint16
+Usage:
+  gbmonctl [flags] COMMAND [ARGS]
+
+Commands:
+  list                      list connected monitors, with their USB port and model
+  props                     list the properties gbmonctl knows, for the monitor's model
+  get PROP|CODE             print a property's current value, as a number (or text)
+  show [PROP|CODE...]       print values with their labels; every readable property if none
+  set PROP|CODE VALUE       change a property, then read it back to check
+  toggle PROP [A B]         set A, or B if it's already A (default: 0 and 1)
+  dump [FILE]               save every restorable property as JSON
+  restore FILE              write back the values from a dump
+  scan [-prefix e0] [FILE]  read every sub-address of a code, as JSON
+  diff A B                  list the sub-addresses whose values differ between two scans
+  learn                     find which code a menu setting uses: scan, change it, scan again
+
+PROP is a name from props. CODE is a VCP code in hexadecimal, such as 0x10 or
+0xe00e. VALUE is a number, a label from props, x,y for a position, or mm:ss
+for a time.
+
+Flags:
+`
+
+const legacyUsage = `
+The original flags still work: -prop NAME -val N, -propNum CODE -val N, and -get NAME|CODE|all.
+`
+
+type globals struct {
+	sel      selector
+	model    string
+	force    bool
+	noVerify bool
+	dryRun   bool
 }
 
 func main() {
-	properties := []Property{
-		{
-			Name:  "brightness",
-			Min:   0,
-			Max:   100,
-			Value: 0x10,
-		},
-		{
-			Name:  "contrast",
-			Min:   0,
-			Max:   100,
-			Value: 0x12,
-		},
-		{
-			Name:  "sharpness",
-			Min:   0,
-			Max:   10,
-			Value: 0x87,
-		},
-		{
-			Name: "volume",
-			Min: 0,
-			Max: 100,
-			Value: 0x62,
-
-		},
-		{
-			Name:        "low-blue-light",
-			Description: "Blue light reduction. 0 means no reduction.",
-			Min:         0,
-			Max:         10,
-			Value:       0xe00b,
-		},
-		{
-			Name:        "input-source",
-			Description: "Standard DDC/CI input select (VCP 0x60), e.g. 0x0f DP1, 0x11 HDMI1, 0x12 HDMI2, 0x1b USB-C",
-			Min:         0,
-			Max:         0xff,
-			Value:       0x60,
-		},
-		{
-			Name:  "kvm-switch",
-			Description: "Switch KVM to device 0 or 1",
-			Min:   0,
-			Max:   1,
-			Value: 0xe069,
-		},
-		{
-			Name:        "colour-mode",
-			Description: "0 is cool, 1 is normal, 2 is warm, 3 is user-defined.",
-			Min:         0,
-			Max:         3,
-			Value:       0xe003,
-		},
-		{
-			Name:        "count",
-			Description: "Set counter to specific value",
-			Min:         0,
-			Max:         99,
-			Value:       0xe02a,
-		},
-		{
-			Name:        "counter",
-			Description: "1 to show gaming counter on screen, 0 to hide it",
-			Min:         0,
-			Max:         1,
-			Value:       0xe028,
-		},
-		{
-			Name:        "crosshair",
-			Description: "0 is off, 1-4 switches between crosshairs",
-			Min:         0,
-			Max:         4,
-			Value:       0xe037,
-		},
-		{
-			Name:        "refresh",
-			Description: "0 is off, 1 shows refresh rate on screen",
-			Min:         0,
-			Max:         1,
-			Value:       0xe022,
-		},
-		{
-			Name:        "rgb-red",
-			Description: "Red value -- only works if colour-mode is set to 3",
-			Min:         0,
-			Max:         100,
-			Value:       0xe004,
-		},
-		{
-			Name:        "rgb-green",
-			Description: "Green value -- only works if colour-mode is set to 3",
-			Min:         0,
-			Max:         100,
-			Value:       0xe005,
-		},
-		{
-			Name:        "rgb-blue",
-			Description: "Blue value -- only works if colour-mode is set to 3",
-			Min:         0,
-			Max:         100,
-			Value:       0xe006,
-		},
-		{
-			Name:        "timer",
-			Description: "0 is off, 1 starts the timer, 2 starts countdown",
-			Min:         0,
-			Max:         2,
-			Value:       0xe023,
-		},
-		{
-			Name:        "timer-location",
-			Description: "1st byte can be 0 (left) or 1 (right), 2nd -- 0 (top), 1 (center) or 2 (bottom)",
-			Min:         0x0000,
-			Max:         0x0102,
-			Value:       0xe02b,
-		},
-		{
-			Name:        "timer-pause",
-			Description: "0 is pause, 1 resume",
-			Min:         0,
-			Max:         1,
-			Value:       0xe027,
-		},
-		{
-			Name:        "timer-set",
-			Description: "First byte - minutes, 2nd byte - seconds",
-			Min:         0,
-			Max:         0x633c,
-			Value:       0xe026,
-		},
+	log.SetFlags(0)
+	var g globals
+	flag.StringVar(&g.sel.Monitor, "monitor", "", "which monitors: names from the config file, indexes from list, or all, separated by commas")
+	flag.StringVar(&g.sel.Monitor, "mon", "", "short for -monitor")
+	flag.StringVar(&g.sel.Port, "port", "", "the monitor whose hub is on this USB port, such as 1-7 (Linux)")
+	flag.StringVar(&g.sel.Device, "device", "", "the monitor at this hidapi path, such as /dev/hidraw3")
+	flag.StringVar(&g.model, "model", "", "use this model's property notes instead of asking the monitor, such as M34WQ")
+	flag.BoolVar(&g.force, "force", false, "write even if a property is hazardous, out of range, or its preconditions aren't met")
+	flag.BoolVar(&g.noVerify, "no-verify", false, "don't read a value back after writing it")
+	flag.BoolVar(&g.dryRun, "n", false, "dry run: print the message set would send, and send nothing")
+	prop := flag.String("prop", "", "(original) property to set")
+	propNum := flag.Uint("propNum", 0, "(original) property code to set instead of -prop")
+	val := flag.Int("val", -1, "(original) value to set")
+	get := flag.String("get", "", "(original) property to read, or all")
+	flag.Usage = func() {
+		fmt.Fprint(flag.CommandLine.Output(), usage)
+		flag.PrintDefaults()
+		fmt.Fprintf(flag.CommandLine.Output(), "%s\nNames for monitors go in %s, one per line: NAME PORT [PORT...]\n", legacyUsage, configPath())
 	}
-
-	propMap := make(map[string]Property)
-	propHelp := []string{}
-	for _, p := range properties {
-		propMap[p.Name] = p
-		propText := fmt.Sprintf("\t%s (%d-%d)", p.Name, p.Min, p.Max)
-		if p.Description != "" {
-			propText = propText + "\n\t\t" + p.Description
-		}
-		propHelp = append(propHelp, propText)
-	}
-
-	prop := flag.String("prop", "", "Property to set. Available properties: \n"+strings.Join(propHelp, "\n"))
-	propNum := flag.Uint("propNum", 0, "Property number to set instead of -prop")
-	val := flag.Int("val", -1, "Value to set property to")
-	dryrun := flag.Bool("n", false, "Dry run: test commands and print instead")
-	get := flag.String("get", "", "Property to read (a name from the list above, or a raw VCP code like 0x60).\nPrints only the current value. Use \"all\" for a table of every property")
-
-	log.SetFlags(log.LstdFlags | log.Lshortfile)
 	flag.Parse()
 
-	errExit := func(str string) {
-		fmt.Printf("ERROR: %s\n\n", str)
+	args := flag.Args()
+	switch {
+	case *get != "":
+		if *get == "all" {
+			args = []string{"show"}
+		} else {
+			args = []string{"get", *get}
+		}
+	case *prop != "" || *propNum != 0:
+		if *val < 0 {
+			fail(errors.New("-val is required"))
+		}
+		name := *prop
+		if *propNum != 0 {
+			name = fmt.Sprintf("%#x", *propNum)
+		}
+		args = []string{"set", name, strconv.Itoa(*val)}
+	}
+	if len(args) == 0 {
 		flag.Usage()
-		os.Exit(1)
+		os.Exit(2)
 	}
-
-	if *get == "all" {
-		getAll(properties)
-		return
+	if err := run(g, args[0], args[1:]); err != nil {
+		fail(err)
 	}
+}
 
-	if *get != "" {
-		code, err := parseCode(*get, propMap)
+func fail(err error) {
+	fmt.Fprintln(os.Stderr, "gbmonctl:", err)
+	os.Exit(1)
+}
+
+// session is the monitors a command acts on, opened, with their models.
+type session struct {
+	g    globals
+	mons []*monitor
+}
+
+func (s *session) close() {
+	for _, m := range s.mons {
+		m.Close()
+	}
+}
+
+func open(g globals, many bool) (*session, error) {
+	devs, err := listDevices()
+	if err != nil {
+		return nil, err
+	}
+	chosen, err := g.sel.choose(devs)
+	if err != nil {
+		return nil, err
+	}
+	if !many && len(chosen) > 1 {
+		return nil, fmt.Errorf("this command reads one monitor; choose one with -monitor: %s", describe(chosen))
+	}
+	s := &session{g: g}
+	for _, d := range chosen {
+		m, err := openDevice(d)
 		if err != nil {
-			fmt.Fprintf(os.Stderr, "ERROR: %v\n", err)
-			os.Exit(1)
+			s.close()
+			return nil, err
 		}
-		getValue(code, *dryrun)
+		s.mons = append(s.mons, m)
+	}
+	return s, nil
+}
+
+// props returns the property table for a monitor: its model's, from -model or
+// from asking the monitor.
+func (s *session) props(m *monitor) []Property {
+	return propsFor(s.model(m))
+}
+
+func (s *session) model(m *monitor) string {
+	if s.g.model != "" {
+		return s.g.model
+	}
+	name, err := m.readText(0xe05e)
+	if err != nil {
+		return ""
+	}
+	return name
+}
+
+// resolve finds a property by name, or makes one for a code given as a number.
+func resolve(props []Property, arg string) (Property, error) {
+	if p, ok := lookup(props, arg); ok {
+		return p, nil
+	}
+	n, err := strconv.ParseUint(arg, 0, 16)
+	if err != nil || n == 0 {
+		return Property{}, fmt.Errorf("unknown property %q; see gbmonctl props", arg)
+	}
+	return rawProperty(props, uint16(n)), nil
+}
+
+func run(g globals, cmd string, args []string) error {
+	switch cmd {
+	case "list":
+		return cmdList(g)
+	case "props":
+		return cmdProps(g)
+	case "get":
+		if len(args) != 1 {
+			return errors.New("get takes one property")
+		}
+		return cmdGet(g, args[0])
+	case "show":
+		return cmdShow(g, args)
+	case "set":
+		if len(args) != 2 {
+			return errors.New("set takes a property and a value")
+		}
+		return cmdSet(g, args[0], args[1])
+	case "toggle":
+		if len(args) != 1 && len(args) != 3 {
+			return errors.New("toggle takes a property, and optionally two values")
+		}
+		return cmdToggle(g, args)
+	case "dump":
+		return cmdDump(g, args)
+	case "restore":
+		if len(args) != 1 {
+			return errors.New("restore takes a file")
+		}
+		return cmdRestore(g, args[0])
+	case "scan":
+		return cmdScan(g, args)
+	case "diff":
+		if len(args) != 2 {
+			return errors.New("diff takes two scan files")
+		}
+		return cmdDiff(args[0], args[1])
+	case "learn":
+		return cmdLearn(g, args)
+	}
+	return fmt.Errorf("unknown command %q; see gbmonctl -h", cmd)
+}
+
+func cmdList(g globals) error {
+	devs, err := listDevices()
+	if err != nil {
+		return err
+	}
+	if len(devs) == 0 {
+		_, err := g.sel.choose(devs)
+		return err
+	}
+	for _, d := range devs {
+		model := "?"
+		if m, err := openDevice(d); err == nil {
+			if name, err := m.readText(0xe05e); err == nil {
+				model = name
+			}
+			m.Close()
+		}
+		fmt.Printf("%s model %s\n", d, model)
+	}
+	return nil
+}
+
+func cmdProps(g globals) error {
+	model := g.model
+	if model == "" {
+		if s, err := open(g, false); err == nil {
+			model = s.model(s.mons[0])
+			s.close()
+		}
+	}
+	props := propsFor(model)
+	if model == "" {
+		fmt.Println("Model: unknown, so the status column is empty. Use -model to choose one.")
+	} else {
+		fmt.Printf("Model: %s\n", model)
+	}
+	for _, grp := range groups(props) {
+		fmt.Printf("\n%s\n", grp)
+		for _, p := range props {
+			if p.Group != grp {
+				continue
+			}
+			rng := ""
+			switch {
+			case len(labels(p)) > 0:
+				rng = strings.Join(labels(p), "|")
+			case p.Format == Pair:
+				rng = "x,y"
+			case p.Format == Time:
+				rng = "mm:ss"
+			case p.Format == Text:
+				rng = "text"
+			case p.Max > 0:
+				rng = fmt.Sprintf("%d-%d", p.Min, p.Max)
+			}
+			status := ""
+			if model != "" {
+				status = p.Status.String()
+			}
+			fmt.Printf("  %-20s %-7s %-8s %-34s %-9s %s\n", p.Name, fmt.Sprintf("%#x", p.Code), p.Access, rng, status, p.Source)
+			for _, line := range []string{p.Desc, p.Note, p.Hazard} {
+				if line != "" {
+					fmt.Printf("  %20s %s\n", "", line)
+				}
+			}
+			for _, n := range p.Needs {
+				fmt.Printf("  %20s works %s\n", "", n.Why)
+			}
+		}
+	}
+	return nil
+}
+
+func cmdGet(g globals, arg string) error {
+	s, err := open(g, false)
+	if err != nil {
+		return err
+	}
+	defer s.close()
+	m := s.mons[0]
+	p, err := resolve(s.props(m), arg)
+	if err != nil {
+		return err
+	}
+	if p.Format == Text {
+		t, err := m.readText(p.Code)
+		if err != nil {
+			return err
+		}
+		fmt.Println(t)
+		return nil
+	}
+	if p.Access == WO || p.Access == Command {
+		return fmt.Errorf("%s can't be read", p.Name)
+	}
+	cur, _, err := readValue(m, p)
+	if err != nil {
+		return err
+	}
+	fmt.Println(cur)
+	return nil
+}
+
+func cmdShow(g globals, args []string) error {
+	s, err := open(g, false)
+	if err != nil {
+		return err
+	}
+	defer s.close()
+	m := s.mons[0]
+	props := s.props(m)
+	var list []Property
+	if len(args) == 0 {
+		for _, p := range props {
+			if p.Access == RW || p.Access == RO {
+				list = append(list, p)
+			}
+		}
+	}
+	for _, a := range args {
+		p, err := resolve(props, a)
+		if err != nil {
+			return err
+		}
+		list = append(list, p)
+	}
+	for _, p := range list {
+		if p.Format == Text {
+			t, err := m.readText(p.Code)
+			printShow(p.Name, t, err)
+			continue
+		}
+		c, mx, err := m.readVCP(p.Code)
+		if err != nil {
+			printShow(p.Name, "", err)
+			continue
+		}
+		printShow(p.Name, fmt.Sprintf("%-20s max %s", formatValue(p, int(c)), formatValue(p, int(mx))), nil)
+	}
+	return nil
+}
+
+func printShow(name, val string, err error) {
+	if err != nil {
+		fmt.Printf("%-20s (%v)\n", name, err)
 		return
 	}
+	fmt.Printf("%-20s %s\n", name, val)
+}
 
-	if *prop == "" && *propNum == 0 {
-		// TODO: launch a repl or gui with tab completion instead here, or
-		// something like fish_config
-		errExit("-get, -prop or -propNum is required")
-	}
-
-	if *val == -1 {
-		errExit("-val is required")
-	}
-
-	if *propNum != 0 && *prop != "" {
-		errExit("Specify only one of -prop or -propNum")
-	}
-
-	var prop16 uint16
-
-	if *propNum == 0 {
-		found, ok := propMap[*prop]
-		if !ok {
-			errExit(fmt.Sprintf("Unknown property: %s", *prop))
+func cmdSet(g globals, arg, val string) error {
+	if g.dryRun {
+		props := propsFor(g.model)
+		p, err := resolve(props, arg)
+		if err != nil {
+			return err
 		}
-		if *val > int(found.Max) || *val < int(found.Min) {
-			errExit(fmt.Sprintf("Value %d for property %s is not within range: %d-%d", *val, found.Name, found.Min, found.Max))
+		v, err := parseValue(p, val)
+		if err != nil {
+			return err
 		}
-		prop16 = found.Value
-	} else {
-		prop16 = uint16(*propNum)
+		payload := setVCPPayload(p.Code, encodeValue(p, v))
+		fmt.Printf("DDC/CI message: % x\nReport:\n%s", payload, hex.Dump(bridgeReport(false, len(payload), payload)[1:]))
+		return nil
 	}
-
-	// Buf is actually 192 bytes, but we need one for the report id
-	buf := make([]byte, 193)
-
-	buf[0] = 0
-	copy(buf[1:], []byte{0x40, 0xc6})
-	copy(buf[1+6:], []byte{0x20, 0, 0x6e, 0, 0x80})
-
-	var preamble []byte
-	msg := []byte{}
-
-	var err error
-	if prop16 > 0xff {
-		msg, err = binary.Append(msg, binary.BigEndian, prop16)
-	} else {
-		msg, err = binary.Append(msg, binary.BigEndian, byte(prop16))
-	}
-
+	s, err := open(g, true)
 	if err != nil {
-		errExit(err.Error())
+		return err
 	}
-
-	msg, err = binary.Append(msg, binary.BigEndian, uint16(*val))
-
-	// 0x03 is DDC/CI Set VCP Feature (0x01 is Get, see get.go)
-	preamble = []byte{0x51, byte(0x81 + len(msg)), 0x03}
-
-	copy(buf[1+0x40:], append(preamble, msg...))
-
-	if *dryrun {
-		log.Println("Would have sent:\n" + hex.Dump(buf))
-		return
+	defer s.close()
+	var errs []error
+	for _, m := range s.mons {
+		props := s.props(m)
+		p, err := resolve(props, arg)
+		if err != nil {
+			return err
+		}
+		v, err := parseValue(p, val)
+		if err != nil {
+			return err
+		}
+		if err := setProperty(m, props, p, v, setOptions{force: g.force, noVerify: g.noVerify}); err != nil {
+			if len(s.mons) > 1 {
+				err = fmt.Errorf("%s: %w", m.info, err)
+			}
+			errs = append(errs, err)
+		}
 	}
+	return errors.Join(errs...)
+}
 
-	err = hid.Init()
-
+func cmdToggle(g globals, args []string) error {
+	s, err := open(g, true)
 	if err != nil {
-		log.Fatal(err)
+		return err
 	}
-
-	dev, err := hid.OpenFirst(0x0bda, 0x1100)
-	if err != nil {
-		log.Fatal(err)
+	defer s.close()
+	var errs []error
+	for _, m := range s.mons {
+		props := s.props(m)
+		p, err := resolve(props, args[0])
+		if err != nil {
+			return err
+		}
+		a, b := 0, 1
+		if len(args) == 3 {
+			if a, err = parseValue(p, args[1]); err != nil {
+				return err
+			}
+			if b, err = parseValue(p, args[2]); err != nil {
+				return err
+			}
+		}
+		cur, _, err := readValue(m, p)
+		if err != nil {
+			errs = append(errs, err)
+			continue
+		}
+		next := a
+		if cur == a {
+			next = b
+		}
+		if err := setProperty(m, props, p, next, setOptions{force: g.force, noVerify: g.noVerify}); err != nil {
+			errs = append(errs, err)
+			continue
+		}
+		fmt.Println(formatWritten(p, next))
 	}
-
-	// TODO: use readVCP to get the current value and nicely transition to the
-	// expected value
-	_, err = dev.Write(buf)
-	if err != nil {
-		log.Fatal(err)
-	}
-	log.Print("Property set.")
+	return errors.Join(errs...)
 }

@@ -1,0 +1,294 @@
+package main
+
+import (
+	"bufio"
+	"encoding/json"
+	"errors"
+	"flag"
+	"fmt"
+	"os"
+	"sort"
+	"strconv"
+	"strings"
+	"time"
+)
+
+// reading is one code's values in a scan.
+type reading struct {
+	Max     int `json:"max"`
+	Current int `json:"current"`
+}
+
+// scanFile is what scan writes and diff reads: codes as hex strings, such as
+// "e00e", to readings.
+type scanFile struct {
+	Model string             `json:"model,omitempty"`
+	Time  string             `json:"time"`
+	Codes map[string]reading `json:"codes"`
+}
+
+func codeKey(code uint16) string { return fmt.Sprintf("%04x", code) }
+
+// scanCodes reads each code once, and keeps the ones that answer.
+func scanCodes(m *monitor, codes []uint16, progress bool) map[string]reading {
+	res := map[string]reading{}
+	for i, code := range codes {
+		if progress && i%32 == 0 {
+			fmt.Fprintf(os.Stderr, "\rscanning %d/%d", i, len(codes))
+		}
+		cur, max, err := m.readVCP(code)
+		if err == nil {
+			res[codeKey(code)] = reading{Max: int(max), Current: int(cur)}
+		}
+	}
+	if progress {
+		fmt.Fprintf(os.Stderr, "\r%d of %d codes answered\n", len(res), len(codes))
+	}
+	return res
+}
+
+func prefixCodes(prefix uint16) []uint16 {
+	codes := make([]uint16, 256)
+	for i := range codes {
+		codes[i] = prefix<<8 | uint16(i)
+	}
+	return codes
+}
+
+func cmdScan(g globals, args []string) error {
+	fs := flag.NewFlagSet("scan", flag.ContinueOnError)
+	prefix := fs.String("prefix", "e0", "the code whose sub-addresses to scan, in hexadecimal")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	pre, err := strconv.ParseUint(*prefix, 16, 8)
+	if err != nil {
+		return fmt.Errorf("-prefix: %w", err)
+	}
+	s, err := open(g, false)
+	if err != nil {
+		return err
+	}
+	defer s.close()
+	m := s.mons[0]
+	out := scanFile{Model: s.model(m), Time: time.Now().Format(time.RFC3339)}
+	out.Codes = scanCodes(m, prefixCodes(uint16(pre)), true)
+	return writeJSON(fs.Arg(0), out)
+}
+
+func writeJSON(path string, v any) error {
+	b, err := json.MarshalIndent(v, "", " ")
+	if err != nil {
+		return err
+	}
+	b = append(b, '\n')
+	if path == "" || path == "-" {
+		_, err = os.Stdout.Write(b)
+		return err
+	}
+	return os.WriteFile(path, b, 0o644)
+}
+
+func readScan(path string) (scanFile, error) {
+	var f scanFile
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return f, err
+	}
+	return f, json.Unmarshal(b, &f)
+}
+
+// diffScans returns a line for each code whose values differ, with its name
+// if it has one.
+func diffScans(a, b map[string]reading, props []Property) []string {
+	keys := map[string]bool{}
+	for k := range a {
+		keys[k] = true
+	}
+	for k := range b {
+		keys[k] = true
+	}
+	sorted := make([]string, 0, len(keys))
+	for k := range keys {
+		sorted = append(sorted, k)
+	}
+	sort.Strings(sorted)
+	var out []string
+	for _, k := range sorted {
+		x, okx := a[k]
+		y, oky := b[k]
+		if okx && oky && x == y {
+			continue
+		}
+		name := ""
+		if n, err := strconv.ParseUint(k, 16, 16); err == nil {
+			if p := rawProperty(props, uint16(n)); !strings.HasPrefix(p.Name, "0x") {
+				name = " " + p.Name
+			}
+		}
+		show := func(r reading, ok bool) string {
+			if !ok {
+				return "none"
+			}
+			return fmt.Sprintf("%d (max %d)", r.Current, r.Max)
+		}
+		out = append(out, fmt.Sprintf("%s%s: %s -> %s", k, name, show(x, okx), show(y, oky)))
+	}
+	return out
+}
+
+func cmdDiff(a, b string) error {
+	x, err := readScan(a)
+	if err != nil {
+		return err
+	}
+	y, err := readScan(b)
+	if err != nil {
+		return err
+	}
+	for _, line := range diffScans(x.Codes, y.Codes, propsFor(y.Model)) {
+		fmt.Println(line)
+	}
+	return nil
+}
+
+// cmdLearn finds the code behind a menu setting: it scans, waits for the
+// setting to be changed on the monitor, scans again, and shows the difference.
+func cmdLearn(g globals, args []string) error {
+	s, err := open(g, false)
+	if err != nil {
+		return err
+	}
+	defer s.close()
+	m := s.mons[0]
+	props := s.props(m)
+
+	fmt.Println("Finding the codes that answer (about 2 minutes)...")
+	base := scanCodes(m, prefixCodes(0xe0), true)
+	// Later rounds read only the codes that answered, and the standard ones.
+	var codes []uint16
+	for k := range base {
+		n, _ := strconv.ParseUint(k, 16, 16)
+		codes = append(codes, uint16(n))
+	}
+	for _, p := range props {
+		if p.Code <= 0xff && (p.Access == RW || p.Access == RO) {
+			codes = append(codes, p.Code)
+		}
+	}
+	sort.Slice(codes, func(i, j int) bool { return codes[i] < codes[j] })
+	base = scanCodes(m, codes, false)
+
+	fmt.Println("Reading again, to find values that change on their own...")
+	noisy := map[string]bool{}
+	for _, line := range diffScans(base, scanCodes(m, codes, false), props) {
+		noisy[strings.SplitN(line, ":", 2)[0]] = true
+		fmt.Println("  changes on its own:", line)
+	}
+
+	in := bufio.NewScanner(os.Stdin)
+	for {
+		fmt.Print("\nChange one setting in the monitor's menu, close the menu, and press Enter (q to stop): ")
+		if !in.Scan() || strings.TrimSpace(in.Text()) == "q" {
+			return nil
+		}
+		now := scanCodes(m, codes, false)
+		changed := 0
+		for _, line := range diffScans(base, now, props) {
+			if noisy[strings.SplitN(line, ":", 2)[0]] {
+				continue
+			}
+			fmt.Println("  " + line)
+			changed++
+		}
+		if changed == 0 {
+			fmt.Println("  Nothing changed: the setting isn't readable, or it's write-only.")
+		}
+		base = now
+	}
+}
+
+// dumpFile is what dump writes and restore reads.
+type dumpFile struct {
+	Model  string         `json:"model"`
+	Port   string         `json:"port,omitempty"`
+	Time   string         `json:"time"`
+	Values map[string]int `json:"values"`
+}
+
+func cmdDump(g globals, args []string) error {
+	s, err := open(g, false)
+	if err != nil {
+		return err
+	}
+	defer s.close()
+	m := s.mons[0]
+	model := s.model(m)
+	out := dumpFile{Model: model, Port: m.info.Port, Time: time.Now().Format(time.RFC3339), Values: map[string]int{}}
+	for _, p := range propsFor(model) {
+		if !p.Restorable() {
+			continue
+		}
+		if cur, _, err := readValue(m, p); err == nil {
+			out.Values[p.Name] = cur
+		}
+	}
+	path := ""
+	if len(args) > 0 {
+		path = args[0]
+	}
+	return writeJSON(path, out)
+}
+
+// cmdRestore writes the values in a dump that differ from the monitor's, in
+// the table's order. A write that fails, such as one whose precondition isn't
+// met yet, is tried again after the others.
+func cmdRestore(g globals, path string) error {
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return err
+	}
+	var d dumpFile
+	if err := json.Unmarshal(b, &d); err != nil {
+		return err
+	}
+	s, err := open(g, true)
+	if err != nil {
+		return err
+	}
+	defer s.close()
+	var errs []error
+	for _, m := range s.mons {
+		props := s.props(m)
+		if model := s.model(m); model != d.Model {
+			return fmt.Errorf("%s is a %s, but the dump is from a %s", m.info, model, d.Model)
+		}
+		var todo []Property
+		for _, p := range props {
+			if _, ok := d.Values[p.Name]; ok && p.Restorable() {
+				todo = append(todo, p)
+			}
+		}
+		for pass := 0; pass < 2 && len(todo) > 0; pass++ {
+			var failed []Property
+			var last []error
+			for _, p := range todo {
+				want := d.Values[p.Name]
+				if cur, _, err := readValue(m, p); err == nil && cur == want {
+					continue
+				}
+				if err := setProperty(m, props, p, want, setOptions{noVerify: g.noVerify}); err != nil {
+					failed = append(failed, p)
+					last = append(last, err)
+					continue
+				}
+				fmt.Printf("%s = %s\n", p.Name, formatWritten(p, want))
+			}
+			todo = failed
+			if pass == 1 {
+				errs = append(errs, last...)
+			}
+		}
+	}
+	return errors.Join(errs...)
+}

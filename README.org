@@ -1,124 +1,176 @@
-#+TITLE: Gigabyte Monitor control
+#+TITLE: gbmonctl: Gigabyte monitor control
 
 * Introduction
 
-A CLI tool to change monitor settings over USB to the Gigabyte M32U
+A command-line tool that reads and changes the settings of Gigabyte monitors
+over their USB control device, the Realtek HID bridge (USB ID ~0bda:1100~) that
+Gigabyte's OSD Sidekick app uses.
+
+This is a fork of [[https://github.com/kelvie/gbmonctl][kelvie/gbmonctl]], extended to cover the on-screen menu of
+the Gigabyte M34WQ. It adds:
+
+- Reading values, based on [[https://github.com/kelvie/gbmonctl/pull/18][PR #18]] by ndepalma.
+- 75 named properties, grouped like the on-screen menu, with labels for
+  their values.
+- Read-back after every write, because the monitor doesn't acknowledge writes
+  and sometimes drops one.
+- Several monitors: choose one by name, USB port, or index.
+- ~dump~ and ~restore~, ~toggle~, and ~scan~, ~diff~, and ~learn~ for finding
+  more settings.
+- Checks before a write: the value's range, preconditions such as "RGB only in
+  the user colour mode", and ~-force~ for writes that can lock you out.
 
 * Supported monitors
-- Gigabyte M32U
-- Gigabyte M32Q
-- Gigabyte M32QC
-- Gigabyte M28UC
-- Gigabyte M27Q
 
+The protocol is the same on every Gigabyte monitor with the Realtek control
+device, but the settings and their ranges differ between models.
 
-In theory any Gigabyte Monitor that uses a Realtek HID device (presumably the
-M28U also uses this) to control it over OSD sidekick *should* have the same
-protocol, but this is the only one I own.
+| Model | Status |
+|-------+--------|
+| M34WQ | Scanned and tested with this fork. Per-model notes in ~props.go~ |
+| M28U  | Most Gigabyte codes come from megabyte's work on it |
+| M32U, M32Q, M32QC, M28UC, M27Q | Reported to work with the original gbmonctl |
 
-* To install:
+* Install
 
-hidapi is bundled with the Go HID library, so no separate install is needed.
-On Linux you need the libudev headers (~apt install libudev-dev~ on Debians).
+hidapi is bundled with the Go HID library. On Linux, you need the libudev
+headers: ~dnf install systemd-devel~, or ~apt install libudev-dev~.
 
 #+begin_src sh
-go install github.com/kelvie/gbmonctl@latest
+go install github.com/frecks/gbmonctl@latest
 #+end_src
 
-* To use:
+On Linux, only ~root~ can open the device until a udev rule gives you access.
+Copy ~99-gigabyte-monitor.rules~ to ~/etc/udev/rules.d/~ and replug the
+monitor's USB cable. The rule's ~uaccess~ tag only works if the file's number
+sorts before ~73-seat-late.rules~, so rename it, for example to
+~70-gigabyte-monitor.rules~, if your distribution doesn't have a ~plugdev~ group.
+
+The control device is part of the monitor's USB hub, so it's only on the
+computer that the monitor's KVM gives USB to. If ~fwupd~ deletes the hidraw
+device, see https://github.com/kelvie/gbmonctl/issues/1.
+
+* Use
 
 #+begin_example
-~ ~/go/bin/gbmonctl
-ERROR: -get, -prop or -propNum is required
+gbmonctl [flags] COMMAND [ARGS]
 
-Usage of gbmonctl:
-  -get string
-        Property to read (a name from the list above, or a raw VCP code like 0x60).
-        Prints only the current value. Use "all" for a table of every property
-  -n    Dry run: test commands and print instead
-  -prop string
-        Property to set. Available properties:
-                brightness (0-100)
-                contrast (0-100)
-                sharpness (0-10)
-                low-blue-light (0-10)
-                        Blue light reduction. 0 means no reduction.
-                input-source (0-255)
-                        Standard DDC/CI input select (VCP 0x60), e.g. 0x0f DP1, 0x11 HDMI1, 0x12 HDMI2, 0x1b USB-C
-                kvm-switch (0-1)
-                        Switch KVM to device 0 or 1
-                colour-mode (0-3)
-                        0 is cool, 1 is normal, 2 is warm, 3 is user-defined.
-                rgb-red (0-100)
-                        Red value -- only works if colour-mode is set to 3
-                rgb-green (0-100)
-                        Green value -- only works if colour-mode is set to 3
-                rgb-blue (0-100)
-                        Blue value -- only works if colour-mode is set to 3
-  -propNum uint
-        Property number to set instead of -prop
-  -val int
-        Value to set property to (default -1)
-
+  list                      list connected monitors, with their USB port and model
+  props                     list the properties gbmonctl knows, for the monitor's model
+  get PROP|CODE             print a property's current value, as a number (or text)
+  show [PROP|CODE...]       print values with their labels; every readable property if none
+  set PROP|CODE VALUE       change a property, then read it back to check
+  toggle PROP [A B]         set A, or B if it's already A (default: 0 and 1)
+  dump [FILE]               save every restorable property as JSON
+  restore FILE              write back the values from a dump
+  scan [-prefix e0] [FILE]  read every sub-address of a code, as JSON
+  diff A B                  list the sub-addresses whose values differ between two scans
+  learn                     find which code a menu setting uses: scan, change it, scan again
 #+end_example
 
 Examples:
-#+begin_src sh
-# Set brightness to 50
-gbmonctl -prop brightness -val 50
-
-# Set contrast to 50
-gbmonctl -prop contrast -val 50
-
-# Set sharpness to 5
-gbmonctl -prop sharpness -val 5
-
-# Set colour temperature to 2700K for nighttime
-gbmonctl -prop colour-mode -val 3
-gbmonctl -prop rgb-red -val 100
-gbmonctl -prop rgb-green -val 66
-gbmonctl -prop rgb-blue -val 35
-#+end_src
-
-When using propNum, I don't recommend using values that are out of the ranges
-listed, and this program doesn't check, so I'm not liable for monitor damage
-that occurs from this.
-
-** Reading values
-
-~-get~ prints only the current value, so it can be used in scripts:
 
 #+begin_src sh
-gbmonctl -get brightness     # => 28
-gbmonctl -get 0x60           # raw VCP codes work too
-gbmonctl -get all            # table of every property and its maximum
+gbmonctl props                       # every property, with its range and status for this model
+gbmonctl show pip-mode input         # pip-mode off (0), input dp (2)
+gbmonctl set pip-mode pbp            # picture-by-picture
+gbmonctl toggle pip-mode off pbp     # for a keyboard shortcut
+gbmonctl set kvm-switch type-c       # give USB to the Type-C upstream
+gbmonctl set colour-mode user && gbmonctl set rgb-blue 35
+gbmonctl get brightness              # 90
+gbmonctl set 0xe02f 2                # a code by number
+gbmonctl dump > monitor.json && gbmonctl restore monitor.json
 #+end_src
 
-Some properties (~count~, ~timer-set~) can be set but not read; ~-get~ exits
-with an error for those.
+Values can be a number, a label from ~props~, ~x,y~ for a position, or ~mm:ss~
+for a time. ~-n~ prints the message that ~set~ would send, and sends nothing.
 
-** Switching between two computers
+The original flags still work: ~-prop NAME -val N~, ~-propNum CODE -val N~, and
+~-get NAME|CODE|all~.
 
-If ~-prop kvm-switch~ switches away but not back, toggle the video input
-instead. Read ~-get input-source~ on each computer to find its value, then:
+** Several monitors
 
-#+begin_src sh
-v=$(gbmonctl -get input-source) && if [ "$v" = "17" ]; then n=15; else n=17; fi && gbmonctl -prop input-source -val "$n"
-#+end_src
+Every control device has the same USB ID and no serial number, so gbmonctl
+tells monitors apart by the USB port of their hub, which ~list~ shows. Give the
+ports names, such as your compositor's names for the outputs, in
+~$XDG_CONFIG_HOME/gbmonctl/monitors~ (~~/.config/gbmonctl/monitors~):
 
-The monitor's USB hub (which includes the control device) follows the KVM, so
-the command can only be run from the computer the KVM currently points at --
-or connect both of the monitor's USB upstream ports to the same computer.
+#+begin_example
+# NAME  PORT [PORT...]: list both ports of a monitor with two upstream cables
+DP-1    1-7 1-2
+DP-2    1-4
+#+end_example
 
-* Other notes
-~fwupd~ seems to delete the hidraw device that this uses, so you will have to
-disable fwupd and re-plug in your monitor (hit the KVM switch on the side), see
-https://github.com/kelvie/gbmonctl/issues/1
+Then use ~-monitor DP-1~, ~-monitor DP-1,DP-2~, or ~-monitor all~. ~-monitor 0~
+chooses by index from ~list~, ~-port 1-7~ by port, and ~-device /dev/hidraw3~
+by path. With more than one monitor connected, a command needs one of these.
+
+** Safety
+
+- gbmonctl reads a value back after writing it and reports a mismatch.
+  ~-no-verify~ turns that off.
+- Writes that can lock you out need ~-force~: ~factory-reset~,
+  ~reset-colour~, ~reset-picture~, ~osd-lock~, ~power-mode~, and the joystick
+  presses, of which centre then down is power off.
+- A write whose precondition isn't met, or whose value is outside the range
+  that the monitor reports, needs ~-force~ too.
+- gbmonctl never writes ~e0 d0~, which OSD Sidekick uses to flash firmware.
+- ~kvm-switch~ moves the control device to the other USB upstream. Unless both
+  upstream cables go to the same computer, the computer loses the device, and
+  only the monitor's button or menu brings it back.
+
+* Finding more settings
+
+Gigabyte's settings are sub-addresses of VCP code ~0xE0~. To find the one
+behind a menu setting, run ~gbmonctl learn~, change the setting in the
+monitor's menu, and press Enter. It shows which codes changed. ~scan~ and
+~diff~ do the same by hand. Settings that the monitor doesn't report, such as
+commands, can't be found this way.
+
+On the M34WQ, these answer but have no name yet: ~e0 68~, ~6a~, ~6e~, ~70~,
+~71~, ~72~, and ~73~ to ~7e~, which alternate 100 and 50 and look like six-axis
+colour hue and saturation. ~e0 40~ to ~48~, the Dashboard's items according to
+megabyte, read a different power of 2 each.
+
+* Protocol
+
+Each message is a 192-byte HID output report, with a DDC/CI message at offset
+~0x40~:
+
+| Step            | Bytes 0 to 10                     | From offset ~0x40~                               |
+|-----------------+-----------------------------------+--------------------------------------------------|
+| Set a value     | ~40 c6 00 00 00 00 LEN 00 6e 00 80~ | ~51 85 03 e0 SUB HI LO CHK~, or ~51 84 03 CODE HI LO CHK~ |
+| Ask for a value | ~40 c6 00 00 00 00 LEN 00 6e 00 80~ | ~51 83 01 e0 SUB CHK~, or ~51 82 01 CODE CHK~      |
+| Fetch the reply | ~40 d6 51 00 00 00 24 00 6e 01 80~  | Nothing                                          |
+
+After the fetch, a ~GET_REPORT~ for input report 0 returns
+~6e 88 02 RESULT CODE... MAX_HI MAX_LO CUR_HI CUR_LO CHK~. Text, such as the
+model in ~e0 5e~, comes back longer: ~6e 8a 02 00 e0 5e ff M 3 4 W Q CHK~.
+
+- ~CHK~ is the XOR of the message's bytes, from ~51~. The monitor needs the
+  byte to be there. Without it, a write is ignored.
+- For a code that doesn't exist, the bridge repeats its previous reply, so a
+  reply only counts if it echoes the code that was asked for.
+- The bridge drops messages that come too close together, so gbmonctl leaves
+  at least 120 ms between transfers.
 
 * Credits
-The read protocol (the ~40 d6~ read request and GetInputReport) comes from
-[[https://github.com/rimexe0/megabyte][rimexe0/megabyte]]'s reverse engineering of the M28U.
 
-* TO-DO
-- Get the rest of the commands
-- Make more user friendly
+- [[https://github.com/kelvie/gbmonctl][kelvie/gbmonctl]] (MIT), the original tool, and its contributors.
+- ndepalma's [[https://github.com/kelvie/gbmonctl/pull/18][PR #18]], which added reading.
+- [[https://github.com/rimexe0/megabyte][rimexe0/megabyte]] (MIT), whose reverse engineering of OSD Sidekick on an M28U
+  names most of the Gigabyte codes.
+
+* To do
+
+- Name the M34WQ settings that have no code yet: DCR, Display Mode, RGB PC
+  Range, Overscan, the HDR settings, PBP Mode, Mute, Input Auto Switch, Auto
+  Power Off, Standby Charge, Type-C Compatibility, USB Charge, Resolution
+  Notice, KVM on or off, Display Alignment, and Save and Load Settings. ~learn~
+  finds the readable ones.
+- Check the write-only commands on the M34WQ by watching the screen:
+  ~display-switch~, ~audio-switch~, ~timer-set~, ~count~, and the Dashboard
+  values.
+- Test two monitors at once.
+- A daemon that sends CPU and GPU values to the Dashboard.
+- Custom crosshairs (~51 a2 03 e0 …~): needs a capture of OSD Sidekick.

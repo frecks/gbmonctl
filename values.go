@@ -1,0 +1,204 @@
+package main
+
+import (
+	"encoding/binary"
+	"errors"
+	"fmt"
+	"strconv"
+	"strings"
+	"time"
+)
+
+// parseValue turns a value as typed into the number to write: a label, such
+// as "pbp", "x,y" for a Pair, "mm:ss" for a Time, or a number in decimal or
+// 0x-prefixed hexadecimal.
+func parseValue(p Property, s string) (int, error) {
+	ls := strings.ToLower(s)
+	for i, label := range p.Values {
+		if label != "" && label == ls {
+			return i, nil
+		}
+	}
+	sep := map[Format]string{Pair: ",", Time: ":"}[p.Format]
+	if sep != "" && strings.Contains(s, sep) {
+		parts := strings.SplitN(s, sep, 2)
+		hi, err1 := strconv.ParseUint(strings.TrimSpace(parts[0]), 0, 8)
+		lo, err2 := strconv.ParseUint(strings.TrimSpace(parts[1]), 0, 8)
+		if err1 != nil || err2 != nil {
+			return 0, fmt.Errorf("%s: %q isn't two numbers from 0 to 255 separated by %q", p.Name, s, sep)
+		}
+		return int(hi<<8 | lo), nil
+	}
+	n, err := strconv.ParseInt(s, 0, 32)
+	if err != nil {
+		if len(p.Values) > 0 {
+			return 0, fmt.Errorf("%s: %q isn't a number or one of: %s", p.Name, s, strings.Join(labels(p), ", "))
+		}
+		return 0, fmt.Errorf("%s: %q isn't a number", p.Name, s)
+	}
+	return int(n), nil
+}
+
+func labels(p Property) []string {
+	var out []string
+	for _, l := range p.Values {
+		if l != "" {
+			out = append(out, l)
+		}
+	}
+	return out
+}
+
+// encodeValue is the value's bytes in a Set VCP message.
+func encodeValue(p Property, v int) []byte {
+	if p.Format == Dash {
+		// Four bytes: v/10000, v%10000/100, v%100, and 1 if v is negative.
+		neg := byte(0)
+		if v < 0 {
+			neg, v = 1, -v
+		}
+		return []byte{byte(v / 10000), byte(v % 10000 / 100), byte(v % 100), neg}
+	}
+	return binary.BigEndian.AppendUint16(nil, uint16(v))
+}
+
+// formatValue shows a value as read.
+func formatValue(p Property, v int) string {
+	switch p.Format {
+	case Pair:
+		return fmt.Sprintf("%d,%d", v>>8, v&0xff)
+	case Time:
+		return fmt.Sprintf("%d:%02d", v>>8, v&0xff)
+	case Hex:
+		return fmt.Sprintf("%#x", v)
+	}
+	if p.Scale > 0 {
+		return fmt.Sprintf("%d (%d s)", v/p.Scale-p.Offset, v)
+	}
+	if v >= 0 && v < len(p.Values) && p.Values[v] != "" {
+		return fmt.Sprintf("%s (%d)", p.Values[v], v)
+	}
+	return strconv.Itoa(v)
+}
+
+// formatWritten shows a value in the units that set takes.
+func formatWritten(p Property, v int) string {
+	if p.Scale > 0 {
+		return formatValue(p, (v+p.Offset)*p.Scale)
+	}
+	return formatValue(p, v)
+}
+
+// written converts a value as read into the value that would be written.
+func written(p Property, read int) int {
+	if p.Scale > 0 {
+		return read/p.Scale - p.Offset
+	}
+	return read
+}
+
+// readValue reads a property's current value and maximum, in the units that
+// set takes.
+func readValue(m *monitor, p Property) (cur, max int, err error) {
+	c, mx, err := m.readVCP(p.Code)
+	if err != nil {
+		return 0, 0, err
+	}
+	return written(p, int(c)), written(p, int(mx)), nil
+}
+
+// checkNeeds returns an error for the first precondition that isn't met.
+func checkNeeds(m *monitor, props []Property, p Property) error {
+	for _, n := range p.Needs {
+		dep, ok := lookup(props, n.Prop)
+		if !ok {
+			continue
+		}
+		cur, _, err := readValue(m, dep)
+		if err != nil {
+			return fmt.Errorf("%s works %s, and %s couldn't be read: %w", p.Name, n.Why, dep.Name, err)
+		}
+		match := false
+		for _, v := range n.Values {
+			match = match || cur == v
+		}
+		if match == n.Not {
+			return fmt.Errorf("%s works %s; %s is %s", p.Name, n.Why, dep.Name, formatWritten(dep, cur))
+		}
+	}
+	return nil
+}
+
+type setOptions struct {
+	force    bool // allow hazards, unmet preconditions, and values out of range
+	noVerify bool
+}
+
+// setProperty checks, writes, and reads back one property on one monitor.
+func setProperty(m *monitor, props []Property, p Property, v int, o setOptions) error {
+	if why, ok := refused[p.Code]; ok {
+		return fmt.Errorf("%s: gbmonctl doesn't write %#x (%s)", p.Name, p.Code, why)
+	}
+	if p.Access == RO {
+		return fmt.Errorf("%s can only be read", p.Name)
+	}
+	if p.Hazard != "" && !o.force {
+		return fmt.Errorf("%s needs -force, because %s", p.Name, p.Hazard)
+	}
+	if !o.force {
+		if err := checkNeeds(m, props, p); err != nil {
+			return fmt.Errorf("%w (-force to write anyway)", err)
+		}
+		lo, hi := p.Min, p.Max
+		if p.Access == RW && p.Format != Pair && p.Format != Time {
+			// The monitor's own maximum wins over the table's.
+			if _, mx, err := readValue(m, p); err == nil && mx > 0 {
+				hi = mx
+			}
+		}
+		if hi > 0 && (v < lo || v > hi) {
+			return fmt.Errorf("%s: %d is out of range, %d to %d (-force to write anyway)", p.Name, v, lo, hi)
+		}
+	}
+
+	if err := m.writeVCP(p.Code, encodeValue(p, v)); err != nil {
+		return err
+	}
+	if p.Access != RW || o.noVerify {
+		return nil
+	}
+	// The monitor doesn't acknowledge writes, and sometimes drops one, so read
+	// the value back and write it once more if it didn't take.
+	for attempt := 0; ; attempt++ {
+		time.Sleep(300 * time.Millisecond)
+		cur, _, err := readValue(m, p)
+		if err != nil {
+			return fmt.Errorf("%s: written, but it couldn't be read back: %w", p.Name, err)
+		}
+		if cur == v {
+			return nil
+		}
+		if attempt == 1 {
+			return fmt.Errorf("%s: wrote %s, but the monitor reads %s", p.Name, formatWritten(p, v), formatWritten(p, cur))
+		}
+		if err := m.writeVCP(p.Code, encodeValue(p, v)); err != nil {
+			return err
+		}
+	}
+}
+
+// readAny reads a property and formats it, whatever its format.
+func readAny(m *monitor, p Property) (string, int, error) {
+	if p.Access == WO || p.Access == Command {
+		return "", 0, errors.New("can't be read")
+	}
+	if p.Format == Text {
+		s, err := m.readText(p.Code)
+		return s, 0, err
+	}
+	cur, _, err := m.readVCP(p.Code)
+	if err != nil {
+		return "", 0, err
+	}
+	return formatValue(p, int(cur)), int(cur), nil
+}

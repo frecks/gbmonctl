@@ -80,16 +80,16 @@ func TestParseGetReplyGarbage(t *testing.T) {
 	}
 }
 
-func TestParseCode(t *testing.T) {
-	props := map[string]Property{"brightness": {Name: "brightness", Value: 0x10}}
-	for in, want := range map[string]uint16{"brightness": 0x10, "0x60": 0x60, "96": 96, "0xe069": 0xe069} {
-		if got, err := parseCode(in, props); err != nil || got != want {
-			t.Errorf("parseCode(%q) = %#x, %v; want %#x", in, got, err, want)
+func TestResolve(t *testing.T) {
+	props := propsFor("")
+	for in, want := range map[string]uint16{"brightness": 0x10, "0x60": 0x60, "96": 96, "0xe069": 0xe069, "color-temperature": 0xe003} {
+		if p, err := resolve(props, in); err != nil || p.Code != want {
+			t.Errorf("resolve(%q) = %#x, %v; want %#x", in, p.Code, err, want)
 		}
 	}
 	for _, in := range []string{"nope", "0", "0x10000"} {
-		if _, err := parseCode(in, props); err == nil {
-			t.Errorf("parseCode(%q) should fail", in)
+		if _, err := resolve(props, in); err == nil {
+			t.Errorf("resolve(%q) should fail", in)
 		}
 	}
 }

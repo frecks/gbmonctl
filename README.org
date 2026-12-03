@@ -189,6 +189,13 @@ model in ~e0 5e~, comes back longer: ~6e 8a 02 00 e0 5e ff M 3 4 W Q CHK~.
   reply only counts if it echoes the code that was asked for.
 - The bridge drops messages that come too close together, so gbmonctl leaves
   at least 120 ms between transfers.
+- ~e0~ alone isn't a setting. The monitor takes whatever byte follows it as
+  the sub-address, so a plain read, ~51 82 01 e0 32~, answers for ~e0 32~,
+  because ~32~ is the checksum. gbmonctl refuses ~0xe0~ without a sub-address,
+  and ~scan -prefix 00~ skips it.
+- The bridge only reaches DDC/CI, at I²C address ~6e~: reads at ~a0~, the EDID,
+  fail with ~EPIPE~. The capabilities request, ~f3~, answers with an empty
+  string over USB, though the monitor has one over the video cable.
 
 * Credits
 

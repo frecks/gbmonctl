@@ -75,6 +75,15 @@ func bridgeReport(read bool, length int, payload []byte) []byte {
 	return buf
 }
 
+// gigabytePrefix is the VCP code whose sub-addresses are Gigabyte's settings.
+// It isn't a setting itself: the monitor takes whatever byte follows it as
+// the sub-address, so a plain 0xE0 read, "51 82 01 e0 32", reads e0 32,
+// because 0x32 is the checksum. gbmonctl never sends it without one.
+const gigabytePrefix = 0xe0
+
+var errBarePrefix = errors.New("0xe0 alone isn't a setting: it's the prefix of Gigabyte's settings, such as 0xe00e. " +
+	"Without a sub-address, the monitor takes the checksum as one, so it would read or write an unknown setting")
+
 // codeBytes is a VCP code as sent: one byte, or two for Gigabyte's 0xE0xx.
 func codeBytes(code uint16) []byte {
 	if code > 0xff {
@@ -223,6 +232,9 @@ func (m *monitor) request(code uint16) ([]byte, error) {
 // succeeds. A stale reply can also mean that the request was dropped, so it
 // is retried like any other failure. An unsupported code isn't retried.
 func (m *monitor) readRaw(code uint16, parse func([]byte) error) error {
+	if code == gigabytePrefix {
+		return errBarePrefix
+	}
 	var err error
 	for attempt := 0; attempt < 3; attempt++ {
 		if attempt > 0 {
@@ -260,6 +272,9 @@ func (m *monitor) readText(code uint16) (s string, err error) {
 // writeVCP sends a Set VCP Feature message. The monitor doesn't acknowledge
 // writes: read the value back to check one.
 func (m *monitor) writeVCP(code uint16, value []byte) error {
+	if code == gigabytePrefix {
+		return errBarePrefix
+	}
 	payload := setVCPPayload(code, value)
 	if debug {
 		log.Printf("set %#x: % x", code, payload)

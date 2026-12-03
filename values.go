@@ -139,6 +139,9 @@ func setProperty(m *monitor, props []Property, p Property, v int, o setOptions) 
 	if why, ok := refused[p.Code]; ok {
 		return fmt.Errorf("%s: gbmonctl doesn't write %#x (%s)", p.Name, p.Code, why)
 	}
+	if p.Code == gigabytePrefix {
+		return errBarePrefix
+	}
 	if p.Access == RO {
 		return fmt.Errorf("%s can only be read", p.Name)
 	}

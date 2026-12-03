@@ -47,10 +47,14 @@ func scanCodes(m *monitor, codes []uint16, progress bool) map[string]reading {
 	return res
 }
 
+// prefixCodes lists the 256 codes under prefix, or the standard codes for
+// prefix 0, without the bare Gigabyte prefix, 0xE0.
 func prefixCodes(prefix uint16) []uint16 {
-	codes := make([]uint16, 256)
-	for i := range codes {
-		codes[i] = prefix<<8 | uint16(i)
+	var codes []uint16
+	for i := 0; i < 256; i++ {
+		if c := prefix<<8 | uint16(i); c != gigabytePrefix {
+			codes = append(codes, c)
+		}
 	}
 	return codes
 }

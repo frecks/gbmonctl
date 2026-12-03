@@ -184,6 +184,9 @@ func resolve(props []Property, arg string) (Property, error) {
 	if err != nil || n == 0 {
 		return Property{}, fmt.Errorf("unknown property %q; see gbmonctl props", arg)
 	}
+	if n == gigabytePrefix {
+		return Property{}, errBarePrefix
+	}
 	return rawProperty(props, uint16(n)), nil
 }
 

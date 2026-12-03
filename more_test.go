@@ -198,6 +198,33 @@ func TestDiffScans(t *testing.T) {
 	}
 }
 
+func TestBarePrefix(t *testing.T) {
+	if _, err := resolve(propsFor("M34WQ"), "0xe0"); !errors.Is(err, errBarePrefix) {
+		t.Errorf("resolve(0xe0) = %v, want errBarePrefix", err)
+	}
+	if _, err := resolve(propsFor("M34WQ"), "0xe032"); err != nil {
+		t.Errorf("resolve(0xe032): %v", err)
+	}
+	for _, c := range prefixCodes(0) {
+		if c == 0xe0 {
+			t.Error("prefixCodes(0) has 0xe0")
+		}
+	}
+	if n := len(prefixCodes(0xe0)); n != 256 {
+		t.Errorf("prefixCodes(0xe0) has %d codes, want 256", n)
+	}
+	p := Property{Name: "0xe0", Code: 0xe0, Access: RW, Max: 0xffff}
+	if err := setProperty(nil, nil, p, 1, setOptions{force: true}); !errors.Is(err, errBarePrefix) {
+		t.Errorf("setProperty(0xe0) = %v, want errBarePrefix", err)
+	}
+	if err := (&monitor{}).writeVCP(0xe0, []byte{0, 1}); !errors.Is(err, errBarePrefix) {
+		t.Errorf("writeVCP(0xe0) = %v, want errBarePrefix", err)
+	}
+	if _, _, err := (&monitor{}).readVCP(0xe0); !errors.Is(err, errBarePrefix) {
+		t.Errorf("readVCP(0xe0) = %v, want errBarePrefix", err)
+	}
+}
+
 func TestRefused(t *testing.T) {
 	p := rawProperty(propsFor(""), 0xe0d0)
 	if err := setProperty(nil, nil, p, 1, setOptions{force: true}); err == nil || !strings.Contains(err.Error(), "firmware") {

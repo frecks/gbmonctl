@@ -115,7 +115,9 @@ func TestTable(t *testing.T) {
 			}
 			names[n] = true
 		}
-		if other, ok := codes[p.Code]; ok {
+		// One code may have a command and a read-only property, such as
+		// kvm-switch and kvm-upstream, as long as the command comes first.
+		if other, ok := codes[p.Code]; ok && !(p.Access == RO && rawProperty(baseProps, p.Code).Access == Command) {
 			t.Errorf("code %#x is used by %s and %s", p.Code, other, p.Name)
 		}
 		codes[p.Code] = p.Name

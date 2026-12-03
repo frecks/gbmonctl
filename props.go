@@ -106,13 +106,15 @@ var pipOnly = Need{Prop: "pip-mode", Values: []int{1}, Why: "only in PIP mode"}
 // Codes on M34WQ with no known meaning yet. The scan finds them; learn can
 // help to name them: e0 68, 6a, 6e, 70, 71, 72, and 73 to 7e, which alternate
 // 100 and 50 and look like six-axis colour hue and saturation. e0 68 may be a
-// bit mask of connected cables: it read 13 with both USB upstreams connected,
-// and 5 after the Type-C cable was unplugged.
+// bit mask of connected cables, with 8 for the Type-C upstream: on two
+// monitors, it read 13 whenever the Type-C cable was connected, and 5 without.
 
 var baseProps = []Property{
 	// KVM
-	{Name: "kvm-switch", Code: 0xe069, Group: "KVM", Access: Command, Values: []string{"usb-b", "type-c"},
-		Desc: "Gives the monitor's USB hub to the USB-B or the Type-C upstream. The video input stays", Source: "gbmonctl"},
+	{Name: "kvm-switch", Code: 0xe069, Group: "KVM", Access: Command, Min: 1, Max: 1, Values: []string{"", "switch"},
+		Desc: "Writing 1 presses the KVM button: the monitor switches to the input that the KVM Wizard pairs with the other upstream, and USB follows. 0 does nothing. If that input has no signal, the monitor goes back by itself", Source: "gbmonctl"},
+	{Name: "kvm-upstream", Code: 0xe069, Group: "KVM", Access: RO, Values: []string{"usb-b", "type-c"},
+		Desc: "The upstream that has USB. Same code as kvm-switch", Source: "M34WQ"},
 	{Name: "kvm-usb-b-input", Code: 0xe06b, Group: "KVM", Access: RW, Values: inputs,
 		Desc: "KVM Wizard: the video input paired with the USB-B upstream", Source: "megabyte"},
 	{Name: "kvm-type-c-input", Code: 0xe06c, Group: "KVM", Access: RW, Values: inputs,
@@ -274,8 +276,9 @@ type modelNote struct {
 // e0 5e. An M34WQ was scanned on 2026-12-02: 68 sub-addresses of e0 answer.
 var modelNotes = map[string]map[string]modelNote{
 	"M34WQ": {
-		"kvm-switch":         {Status: Tested, Note: "0 and 1 each tested from both upstreams; the hub reconnects on the other cable within a second. It may report the current upstream: one monitor read 0 on USB-B, another 1 on Type-C"},
-		"kvm-usb-b-input":    {Status: Answers, Note: "matched the KVM Wizard setting"},
+		"kvm-switch":         {Status: Tested, Note: "1 switched from either upstream, and USB reconnected on the other cable within 2 s. 0 did nothing from either. With both upstreams paired with one input, 1 did nothing. With no signal on the new input, it went back after about 7 s, and ignored writes meanwhile"},
+		"kvm-upstream":       {Status: Tested, Note: "read 0 on USB-B and 1 on Type-C, every time"},
+		"kvm-usb-b-input":    {Status: Tested, Note: "written dp and back to hdmi1"},
 		"kvm-type-c-input":   {Status: Answers, Note: "matched the KVM Wizard setting"},
 		"timer":              {Status: Answers},
 		"timer-pause":        {Status: Answers},
@@ -304,7 +307,7 @@ var modelNotes = map[string]map[string]modelNote{
 		"colour-vibrance":    {Status: Answers},
 		"low-blue-light":     {Status: Answers},
 		"hdr":                {Status: Answers, Note: "maximum 4"},
-		"input":              {Status: Answers, Note: "follows the main picture: it changed from dp to hdmi1 when display-switch swapped the pictures. Writing it wasn't tested"},
+		"input":              {Status: Tested, Note: "writing hdmi1 and dp switched the input, and USB followed the KVM Wizard pairing. It follows input-source switches and display-switch swaps"},
 		"input-source":       {Status: Tested, Note: "0x0f and 0x11 tested; reads 0 whatever the input"},
 		"pip-mode":           {Status: Tested, Note: "the output reconnects, and the monitor doesn't answer for a few seconds"},
 		"pip-source":         {Status: Answers, Note: "reports a maximum of 2, but uses megabyte's numbering: it read dp (2) when display-switch put DisplayPort in the second picture. Writing it wasn't tested"},

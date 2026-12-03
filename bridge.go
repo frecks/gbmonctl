@@ -264,5 +264,15 @@ func (m *monitor) writeVCP(code uint16, value []byte) error {
 	if debug {
 		log.Printf("set %#x: % x", code, payload)
 	}
-	return m.send(bridgeReport(false, len(payload), payload))
+	// The bridge sometimes refuses a transfer with EPIPE; then nothing was sent.
+	var err error
+	for attempt := 0; attempt < 3; attempt++ {
+		if attempt > 0 {
+			time.Sleep(300 * time.Millisecond)
+		}
+		if err = m.send(bridgeReport(false, len(payload), payload)); err == nil {
+			return nil
+		}
+	}
+	return err
 }

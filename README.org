@@ -78,7 +78,8 @@ gbmonctl props                       # every property, with its range and status
 gbmonctl show pip-mode input         # pip-mode off (0), input dp (2)
 gbmonctl set pip-mode pbp            # picture-by-picture
 gbmonctl toggle pip-mode off pbp     # for a keyboard shortcut
-gbmonctl set kvm-switch type-c       # give USB to the Type-C upstream
+gbmonctl set kvm-switch switch       # press the KVM button
+gbmonctl get kvm-upstream            # 0 USB-B, 1 Type-C
 gbmonctl set colour-mode user && gbmonctl set rgb-blue 35
 gbmonctl get brightness              # 90
 gbmonctl set 0xe02f 2                # a code by number
@@ -118,9 +119,11 @@ by path. With more than one monitor connected, a command needs one of these.
 - A write whose precondition isn't met, or whose value is outside the range
   that the monitor reports, needs ~-force~ too.
 - gbmonctl never writes ~e0 d0~, which OSD Sidekick uses to flash firmware.
-- ~kvm-switch~ moves the control device to the other USB upstream. Unless both
-  upstream cables go to the same computer, the computer loses the device, and
-  only the monitor's button or menu brings it back.
+- ~kvm-switch~ presses the KVM button: the monitor switches to the input paired
+  with the other USB upstream, and USB follows. Unless both upstream cables go
+  to the same computer, the computer loses the device, and only the monitor's
+  button or menu brings it back. If the new input has no signal, the monitor
+  goes back after about 7 seconds.
 
 * Finding more settings
 
@@ -133,9 +136,7 @@ commands, can't be found this way.
 On the M34WQ, these answer but have no name yet: ~e0 68~, ~6a~, ~6e~, ~70~,
 ~71~, ~72~, and ~73~ to ~7e~, which alternate 100 and 50 and look like six-axis
 colour hue and saturation. ~e0 68~ may be a bit mask of connected cables: it
-read 13 with both USB upstreams connected, and 5 after the Type-C cable was
-unplugged. ~kvm-switch~ may report the current upstream: one monitor read 0 on
-USB-B, and another 1 on Type-C. ~e0 40~ to ~48~, the Dashboard's items according to
+read 13 whenever the Type-C upstream cable was connected, and 5 without. ~e0 40~ to ~48~, the Dashboard's items according to
 megabyte, read a different power of 2 each.
 
 * Protocol

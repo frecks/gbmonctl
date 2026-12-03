@@ -170,6 +170,13 @@ $ gbmonctl -via i2c list
 
 Over I²C, ~-device /dev/i2c-4~ chooses a bus, and ~-port~ doesn't apply.
 
+Over I²C, ~set input~ switches the monitor to another computer and back, because
+the monitor keeps answering on its DisplayPort input while it shows another
+one. For about 4 seconds after a switch it gives empty replies, and ~set~ waits
+for the new input before it reports success. Through USB, the control device
+leaves with USB when the KVM pairs the new input with the other upstream, so
+the read-back fails, and ~set~ says so.
+
 ** Safety
 
 - gbmonctl reads a value back after writing it and reports a mismatch.

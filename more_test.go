@@ -5,6 +5,7 @@ import (
 	"errors"
 	"strings"
 	"testing"
+	"time"
 )
 
 // Replies captured from an M34WQ on 2026-12-02, without the report-ID byte.
@@ -370,5 +371,59 @@ func TestWithI2C(t *testing.T) {
 	}
 	if !strings.Contains(only[0].String(), "/dev/i2c-4 over I2C (DP-1, serial 0x17a4)") {
 		t.Errorf("String: %s", only[0])
+	}
+}
+
+// scripted is a channel that answers each Get VCP request with the next of
+// its replies, and records writes.
+type scripted struct {
+	replies [][]byte
+	writes  int
+}
+
+func (s *scripted) request(code uint16) ([]byte, error) {
+	if len(s.replies) == 0 {
+		return make([]byte, 12), nil
+	}
+	r := s.replies[0]
+	s.replies = s.replies[1:]
+	return r, nil
+}
+func (s *scripted) write(code uint16, value []byte) error { s.writes++; return nil }
+func (s *scripted) Close() error                          { return nil }
+
+func inputReply(v byte) []byte {
+	return []byte{0x6e, 0x88, 0x02, 0x00, 0xe0, 0x2d, 0x00, 0x03, 0x00, v, 0x00}
+}
+
+func TestSetWaitsOutAnInputSwitch(t *testing.T) {
+	retryPause, settlePoll = time.Millisecond, time.Millisecond
+	defer func() { retryPause, settlePoll = 300*time.Millisecond, time.Second }()
+	props := propsFor("M34WQ")
+	p, _ := lookup(props, "input")
+	empty := make([]byte, 12)
+	// As over DDC/CI on 2026-12-03, with the old input first: a read for the
+	// range check, the old input once more, empty replies while the monitor
+	// switches, then the new input.
+	ch := &scripted{replies: [][]byte{inputReply(2), inputReply(2), empty, empty, empty, empty, empty, inputReply(0)}}
+	m := &monitor{ch: ch, info: deviceInfo{I2C: true}}
+	if err := setProperty(m, props, p, 0, setOptions{}); err != nil {
+		t.Fatalf("set input hdmi1: %v", err)
+	}
+	if ch.writes != 1 {
+		t.Errorf("wrote %d times; the old value and the empty replies shouldn't cause a second write", ch.writes)
+	}
+}
+
+func TestSetSettleTimesOut(t *testing.T) {
+	retryPause, settlePoll = time.Millisecond, time.Millisecond
+	defer func() { retryPause, settlePoll = 300*time.Millisecond, time.Second }()
+	props := propsFor("M34WQ")
+	p, _ := lookup(props, "input")
+	p.Settle = 20 * time.Millisecond
+	m := &monitor{ch: &scripted{}, info: deviceInfo{}}
+	err := setProperty(m, props, p, 0, setOptions{force: true})
+	if err == nil || !strings.Contains(err.Error(), "-via i2c") {
+		t.Errorf("no answer through USB should suggest -via i2c, got %v", err)
 	}
 }

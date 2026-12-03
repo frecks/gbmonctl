@@ -179,12 +179,18 @@ func setProperty(m *monitor, props []Property, p Property, v int, o setOptions) 
 	}
 	// The monitor doesn't acknowledge writes, and sometimes drops one, so read
 	// the value back and write it once more if it didn't take. Some writes,
-	// such as the PIP mode, make the monitor resync, and it doesn't answer
-	// until it's done.
+	// such as the PIP mode or the input, make the monitor resync: it can
+	// answer with the old value at first, and then not at all until it's
+	// done, so readSettled waits for the new value.
 	for attempt := 0; ; attempt++ {
-		time.Sleep(300 * time.Millisecond)
-		cur, err := readSettled(m, p)
+		time.Sleep(retryPause)
+		cur, err := readSettled(m, p, v)
 		if err != nil {
+			if p.Code == 0xe02d && !m.info.I2C {
+				return fmt.Errorf("%s: written, but it couldn't be read back: %w. "+
+					"If USB followed the input to the other upstream, the control device is gone; "+
+					"-via i2c reads the monitor over the video cable", p.Name, err)
+			}
 			return fmt.Errorf("%s: written, but it couldn't be read back: %w", p.Name, err)
 		}
 		if cur == v {
@@ -199,15 +205,34 @@ func setProperty(m *monitor, props []Property, p Property, v int, o setOptions) 
 	}
 }
 
-// readSettled reads a value, retrying for up to the property's Settle time.
-func readSettled(m *monitor, p Property) (int, error) {
+// settlePoll is the wait between reads while a write settles. A variable,
+// so that tests can shorten it.
+var settlePoll = time.Second
+
+// readSettled reads a value back after a write of want. For a property with
+// a Settle time, it keeps reading until the value is want, or the time is up,
+// and returns the last value read, or the last error if no read answered.
+// After an input switch over DDC/CI, an M34WQ gave no answer for about 4
+// seconds.
+func readSettled(m *monitor, p Property, want int) (int, error) {
 	deadline := time.Now().Add(p.Settle)
+	var last int
+	var answered bool
 	for {
 		cur, _, err := readValue(m, p)
-		if err == nil || time.Now().After(deadline) {
+		if err == nil {
+			last, answered = cur, true
+			if cur == want || p.Settle == 0 {
+				return cur, nil
+			}
+		}
+		if time.Now().After(deadline) {
+			if answered {
+				return last, nil
+			}
 			return cur, err
 		}
-		time.Sleep(time.Second)
+		time.Sleep(settlePoll)
 	}
 }
 

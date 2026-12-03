@@ -192,6 +192,10 @@ func parseTextReply(b []byte, code uint16) (string, error) {
 // that from a dropped request, so it uses every try.
 const defaultTries = 3
 
+// retryPause is the wait between tries of a read or a write. A variable, so
+// that tests can shorten it.
+var retryPause = 300 * time.Millisecond
+
 // channel carries DDC/CI messages to one monitor: through its USB control
 // device, or over the I2C bus of the video output it's on.
 type channel interface {
@@ -285,7 +289,7 @@ func (m *monitor) readRaw(code uint16, parse func([]byte) error) error {
 	var err error
 	for attempt := 0; attempt < tries; attempt++ {
 		if attempt > 0 {
-			time.Sleep(300 * time.Millisecond)
+			time.Sleep(retryPause)
 		}
 		var in []byte
 		if in, err = m.ch.request(code); err != nil {
@@ -326,7 +330,7 @@ func (m *monitor) writeVCP(code uint16, value []byte) error {
 	var err error
 	for attempt := 0; attempt < 3; attempt++ {
 		if attempt > 0 {
-			time.Sleep(300 * time.Millisecond)
+			time.Sleep(retryPause)
 		}
 		if err = m.ch.write(code, value); err == nil {
 			return nil

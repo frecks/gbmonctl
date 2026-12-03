@@ -19,8 +19,11 @@ const (
 	i2cSlave = 0x0703 // the ioctl that sets the I2C address
 	ddcAddr  = 0x37   // DDC/CI's address, 0x6e as an 8-bit write address
 
-	// i2cGap is the shortest time between two messages. DDC/CI asks for
-	// 50 ms.
+	// i2cGap is the shortest time between two messages, and the wait
+	// between a request and reading its reply. The DDC/CI standard asks for
+	// 40 to 200 ms, depending on the operation, as ddcutil's documentation
+	// describes (https://www.ddcutil.com/performance_options/). 50 ms
+	// worked for reads and writes on two M34WQs.
 	i2cGap = 50 * time.Millisecond
 	// i2cReplyLen is more than the longest reply, 32 bytes of payload and 3
 	// of framing.
@@ -59,7 +62,7 @@ func (c *i2cChannel) request(code uint16) ([]byte, error) {
 	if err := c.send(i2cMessage(getVCPPayload(code))); err != nil {
 		return nil, err
 	}
-	time.Sleep(i2cGap) // DDC/CI asks for 40 ms before the reply is read
+	time.Sleep(i2cGap)
 	in := make([]byte, i2cReplyLen)
 	n, err := c.f.Read(in)
 	c.last = time.Now()

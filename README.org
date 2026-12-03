@@ -146,8 +146,9 @@ than one monitor connected, a command needs one of these.
 
 Gigabyte's settings answer over the video cable's DDC/CI channel too, the I²C
 bus that ~ddcutil~ uses, with the same messages as through the control device.
-They're sub-addresses of ~0xE0~, and no way to send them with ~ddcutil~ has
-been found, but gbmonctl sends them. On an M34WQ, every setting tried there read the same as through
+They're sub-addresses of ~0xE0~, and no way to send them with [[https://www.ddcutil.com/][ddcutil]] has
+been found: its [[https://www.ddcutil.com/command_getvcp/][getvcp]] and [[https://www.ddcutil.com/command_setvcp/][setvcp]] take a feature code and a
+value of up to 2 bytes. gbmonctl sends them. On an M34WQ, every setting tried there read the same as through
 USB, and writes took effect. It's faster, about 0.16 s for a ~get~ against
 0.7 s through USB, and it reaches a monitor whose KVM gives USB to another
 computer, but only while the monitor shows this computer's picture.
@@ -158,7 +159,8 @@ computer, but only while the monitor shows this computer's picture.
   and its video output's I²C bus otherwise. ~list~ shows which.
 - ~usb~: only control devices, as before ~-via~ existed.
 - ~i2c~: only video outputs' I²C buses, which needs the same access as
-  ~ddcutil~, such as membership of the ~i2c~ group.
+  ~ddcutil~: the ~i2c-dev~ kernel module and permission to open ~/dev/i2c-N~, as
+  described in ddcutil's [[https://www.ddcutil.com/i2c_permissions/][I2C permissions]] and [[https://www.ddcutil.com/kernel_module/][kernel module]] pages.
 
 #+begin_example
 $ gbmonctl -via i2c list
@@ -273,4 +275,5 @@ model in ~e0 5e~, comes back longer: ~6e 8a 02 00 e0 5e ff M 3 4 W Q CHK~.
 - Try the KVM switch, ~e0 69~, and the input, ~e0 2d~, over I²C. Reads of both
   matched USB on an M34WQ, but no write to them was tried that way.
 - A daemon that sends CPU and GPU values to the Dashboard.
-- Custom crosshairs (~51 a2 03 e0 …~): needs a capture of OSD Sidekick.
+- Custom crosshairs (~51 a2 03 e0 …~): needs a capture of OSD Sidekick. ddcutil's
+  page on [[https://www.ddcutil.com/sniffing/][capturing a maker's own traffic]] describes ways to capture it.

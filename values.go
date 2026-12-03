@@ -77,7 +77,10 @@ func formatValue(p Property, v int) string {
 		return fmt.Sprintf("%d.%d", v>>8, v&0xff)
 	}
 	if p.Scale > 0 {
-		return fmt.Sprintf("%d (%d s)", v/p.Scale-p.Offset, v)
+		if p.ReadUnit == "" {
+			return fmt.Sprintf("%d (reads %d)", v/p.Scale-p.Offset, v)
+		}
+		return fmt.Sprintf("%d (%d%s)", v/p.Scale-p.Offset, v, p.ReadUnit)
 	}
 	if v >= 0 && v < len(p.Values) && p.Values[v] != "" {
 		return fmt.Sprintf("%s (%d)", p.Values[v], v)

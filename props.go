@@ -80,10 +80,13 @@ type Property struct {
 	Values  []string // labels for 0, 1, 2 ...; "" for a value without a label
 	Scale   int      // the monitor reports (the written value + Offset) times Scale
 	Offset  int
-	Settle  time.Duration // after a write, the monitor doesn't answer for up to this long
-	Needs   []Need
-	Hazard  string // why a write needs -force; empty if it doesn't
-	Source  string
+	// ReadUnit labels the value as read, shown after the written one, such
+	// as " s". Without one, a scaled value is shown as "50 (reads 100)".
+	ReadUnit string
+	Settle   time.Duration // after a write, the monitor doesn't answer for up to this long
+	Needs    []Need
+	Hazard   string // why a write needs -force; empty if it doesn't
+	Source   string
 	// NoMax says that the maximum the monitor reports means nothing, so show
 	// leaves it out.
 	NoMax bool
@@ -108,11 +111,13 @@ var pipOnly = Need{Prop: "pip-mode", Values: []int{1}, Why: "only in PIP mode"}
 // 40 to 128 for 48, and 41 took a write of 0 and then 1. Until that's
 // understood they're left out, but can be used by number.
 //
-// Codes on M34WQ with no known meaning yet. The scan finds them; learn can
-// help to name them: e0 68, 6a, 6e, 70, 71, 72, and 73 to 7e, which alternate
-// 100 and 50 and look like six-axis colour hue and saturation. e0 68 may be a
-// bit mask of connected cables, with 8 for the Type-C upstream: on two
+// Codes on M34WQ with no known meaning yet: e0 68, 6e, 70, 71, and 72. e0 68
+// may be a bit mask of connected cables, with 8 for the Type-C upstream: on two
 // monitors, it read 13 whenever the Type-C cable was connected, and 5 without.
+// learn on 2026-12-03 found that none of them follows a menu setting: Input
+// Auto Switch, Auto Power Off, Standby Charge, Resolution Notice, Type-C
+// Compatibility, Mute, RGB Range, Overscan, DCR, and Display Alignment changed
+// no code, so they can't be read over USB.
 
 var baseProps = []Property{
 	// KVM
@@ -120,6 +125,8 @@ var baseProps = []Property{
 		Desc: "Writing 1 presses the KVM button: the monitor switches to the input that the KVM Wizard pairs with the other upstream, and USB follows. 0 does nothing. If that input has no signal, the monitor goes back by itself", Source: "gbmonctl"},
 	{Name: "kvm-upstream", Code: 0xe069, Group: "KVM", Access: RO, Values: []string{"usb-b", "type-c"},
 		Desc: "The upstream that the monitor's KVM gives USB to. It can disagree with the cable that has USB after a KVM Wizard change, until the next switch. Same code as kvm-switch", Source: "M34WQ"},
+	{Name: "kvm", Code: 0xe06a, Group: "KVM", Access: RW, Values: onOff,
+		Desc: "The KVM button function, on or off, as in the menu", Source: "gbmonctl"},
 	{Name: "kvm-usb-b-input", Code: 0xe06b, Group: "KVM", Access: RW, Values: inputs,
 		Desc: "KVM Wizard: the video input paired with the USB-B upstream", Source: "megabyte"},
 	{Name: "kvm-type-c-input", Code: 0xe06c, Group: "KVM", Access: RW, Values: inputs,
@@ -193,6 +200,30 @@ var baseProps = []Property{
 	{Name: "rgb-blue", Code: 0xe006, Group: "Picture", Access: RW, Max: 100,
 		Needs: []Need{{Prop: "colour-mode", Values: []int{3}, Why: "only while colour-mode is user"}}, Source: "gbmonctl"},
 	{Name: "colour-vibrance", Aliases: []string{"color-vibrance"}, Code: 0xe008, Group: "Picture", Access: RW, Max: 20, Source: "megabyte"},
+	{Name: "red-saturation", Code: 0xe073, Group: "Picture", Access: RW, Max: 100, Scale: 2,
+		Desc: "6 axis Color: R-Saturation, 0 to 100 as in the menu. Reads back doubled", Source: "gbmonctl"},
+	{Name: "red-hue", Code: 0xe074, Group: "Picture", Access: RW, Max: 100,
+		Desc: "6 axis Color: R-Hue", Source: "gbmonctl"},
+	{Name: "green-saturation", Code: 0xe075, Group: "Picture", Access: RW, Max: 100, Scale: 2,
+		Desc: "6 axis Color: G-Saturation, 0 to 100 as in the menu. Reads back doubled", Source: "gbmonctl"},
+	{Name: "green-hue", Code: 0xe076, Group: "Picture", Access: RW, Max: 100,
+		Desc: "6 axis Color: G-Hue", Source: "gbmonctl"},
+	{Name: "blue-saturation", Code: 0xe077, Group: "Picture", Access: RW, Max: 100, Scale: 2,
+		Desc: "6 axis Color: B-Saturation, 0 to 100 as in the menu. Reads back doubled", Source: "gbmonctl"},
+	{Name: "blue-hue", Code: 0xe078, Group: "Picture", Access: RW, Max: 100,
+		Desc: "6 axis Color: B-Hue", Source: "gbmonctl"},
+	{Name: "cyan-saturation", Code: 0xe079, Group: "Picture", Access: RW, Max: 100, Scale: 2,
+		Desc: "6 axis Color: C-Saturation, 0 to 100 as in the menu. Reads back doubled", Source: "gbmonctl"},
+	{Name: "cyan-hue", Code: 0xe07a, Group: "Picture", Access: RW, Max: 100,
+		Desc: "6 axis Color: C-Hue", Source: "gbmonctl"},
+	{Name: "magenta-saturation", Code: 0xe07b, Group: "Picture", Access: RW, Max: 100, Scale: 2,
+		Desc: "6 axis Color: M-Saturation, 0 to 100 as in the menu. Reads back doubled", Source: "gbmonctl"},
+	{Name: "magenta-hue", Code: 0xe07c, Group: "Picture", Access: RW, Max: 100,
+		Desc: "6 axis Color: M-Hue", Source: "gbmonctl"},
+	{Name: "yellow-saturation", Code: 0xe07d, Group: "Picture", Access: RW, Max: 100, Scale: 2,
+		Desc: "6 axis Color: Y-Saturation, 0 to 100 as in the menu. Reads back doubled", Source: "gbmonctl"},
+	{Name: "yellow-hue", Code: 0xe07e, Group: "Picture", Access: RW, Max: 100,
+		Desc: "6 axis Color: Y-Hue", Source: "gbmonctl"},
 	{Name: "low-blue-light", Code: 0xe00b, Group: "Picture", Access: RW, Max: 10,
 		Desc: "Blue light reduction. 0 means no reduction", Source: "gbmonctl"},
 	{Name: "reset-picture", Code: 0xe04c, Group: "Picture", Access: Command, Min: 1, Max: 1,
@@ -221,7 +252,7 @@ var baseProps = []Property{
 	// System
 	{Name: "volume", Code: 0x62, Group: "System", Access: RW, Max: 100, Source: "gbmonctl"},
 	{Name: "osd-transparency", Code: 0xe02f, Group: "System", Access: RW, Source: "megabyte"},
-	{Name: "osd-time", Code: 0xe030, Group: "System", Access: RW, Scale: 5, Offset: 1,
+	{Name: "osd-time", Code: 0xe030, Group: "System", Access: RW, Scale: 5, Offset: 1, ReadUnit: " s",
 		Desc: "How long the menu stays: 0 to 5 for 5 to 30 seconds. Reads back in seconds", Source: "megabyte"},
 	{Name: "osd-language", Code: 0xcc, Group: "System", Access: RW, Format: Hex,
 		Desc: "MCCS language code: 0x01 Chinese (traditional), 0x02 English, 0x03 French, 0x04 German, 0x06 Japanese, 0x0a Spanish, 0x0d Chinese (simplified)", Source: "MCCS"},
@@ -266,7 +297,7 @@ var baseProps = []Property{
 		Desc: "The step of the colour temperature setting, 0x0c, in kelvins", Source: "MCCS"},
 	{Name: "active-control", Code: 0x52, Group: "Information (MCCS)", Access: RO, NoMax: true, Format: Hex,
 		Desc: "The code of the last setting changed on the monitor, or 0", Source: "MCCS"},
-	{Name: "display-scaling", Code: 0x86, Group: "Information (MCCS)", Access: RO, NoMax: true,
+	{Name: "display-scaling", Aliases: []string{"display-mode"}, Code: 0x86, Group: "Gaming", Access: RW, NoMax: true,
 		Values: []string{"", "none", "max", "max-vertical", "max-horizontal", "max-vertical-stretched", "max-horizontal-stretched", "linear-horizontal", "linear", "squeeze", "non-linear"},
 		Desc:   "How the picture is scaled to the panel", Source: "MCCS"},
 	{Name: "horizontal-frequency", Code: 0xac, Group: "Information (MCCS)", Access: RO,
@@ -310,6 +341,7 @@ var modelNotes = map[string]map[string]modelNote{
 	"M34WQ": {
 		"kvm-switch":           {Status: Tested, Note: "with live pictures on both paired inputs, 1 switched the picture and USB both ways, four times, with USB on the other cable within 2 s, and 0 did nothing. With both upstreams paired with one input, 1 did nothing. With no signal on the new input, the monitor went back after about 8 s"},
 		"kvm-upstream":         {Status: Tested, Note: "matched the cable in every steady state, and can lag an input switch by a second. With no signal on one input, after KVM Wizard changes, it read Type-C for over a minute while USB stayed on USB-B"},
+		"kvm":                  {Status: Tested, Note: "turning KVM off in the menu read 0; writing 1 read back 1. With KVM off, USB stayed on the USB-B cable"},
 		"kvm-usb-b-input":      {Status: Tested, Note: "written dp and back to hdmi1"},
 		"kvm-type-c-input":     {Status: Answers, Note: "matched the KVM Wizard setting"},
 		"timer":                {Status: Answers},
@@ -323,7 +355,7 @@ var modelNotes = map[string]map[string]modelNote{
 		"dashboard":            {Status: Answers},
 		"dashboard-location":   {Status: Answers},
 		"aim-stabilizer":       {Status: Answers},
-		"black-equalizer":      {Status: Answers, Note: "matches the menu"},
+		"black-equalizer":      {Status: Tested, Note: "matches the menu; menu 10 to 11 read 11, and writing 10 read back 10"},
 		"super-resolution":     {Status: Answers, Note: "0 to 4"},
 		"overdrive":            {Status: Answers, Note: "0 to 4"},
 		"freesync":             {Status: Answers},
@@ -352,7 +384,7 @@ var modelNotes = map[string]map[string]modelNote{
 		"led":                  {Status: Tested},
 		"volume":               {Status: Answers},
 		"osd-language":         {Status: Answers},
-		"osd-lock":             {Status: Answers, Note: "reads 1 of 2"},
+		"osd-lock":             {Status: Answers, Note: "reads 1 or 2, and flipped between them after most System-menu changes (Input Auto Switch, Auto Power Off, Standby Charge, LED Indicator, Mute, Type-C Compatibility), not after Resolution Notice or changes in other menus. What it holds is unclear"},
 		"power-mode":           {Status: Answers},
 		"colour-preset":        {Status: Answers, Note: "read 0x6, 7500 K, while colour-mode was normal"},
 		"gain-red":             {Status: Answers, Note: "reads 120 to 128 with a maximum of 100, so the range is unclear"},
@@ -366,7 +398,19 @@ var modelNotes = map[string]map[string]modelNote{
 		"new-control-value":    {Status: Tested, Note: "read 1 and 2, as ddcutil does over DisplayPort"},
 		"colour-temp-step":     {Status: Tested, Note: "100 K, as ddcutil reads it"},
 		"active-control":       {Status: Answers, Note: "read 0 in a scan and 0x64 later through USB, and 2 over DisplayPort; what it reports on the M34WQ isn't clear"},
-		"display-scaling":      {Status: Tested, Note: "two monitors read max (2) and max-vertical-stretched (5); ddcutil agrees. The maximum reads 0"},
+		"display-scaling":      {Status: Tested, Note: "Gaming > Display Mode: Full reads max (2), Aspect reads max-vertical-stretched (5); writing 2 set Full. ddcutil agrees. The maximum reads 0"},
+		"red-saturation":       {Status: Tested, Note: "menu 50 to 52 read 100 to 104; writing 50 read back 100"},
+		"red-hue":              {Status: Tested, Note: "menu 50 to 52 read 50 to 52; writing 50 read back 50"},
+		"green-saturation":     {Status: Answers, Note: "reads 100 (menu 50); codes follow the menu's order R, G, B, C, M, Y"},
+		"green-hue":            {Status: Answers, Note: "reads 50"},
+		"blue-saturation":      {Status: Answers, Note: "reads 100 (menu 50)"},
+		"blue-hue":             {Status: Answers, Note: "reads 50"},
+		"cyan-saturation":      {Status: Answers, Note: "reads 100 (menu 50)"},
+		"cyan-hue":             {Status: Answers, Note: "reads 50"},
+		"magenta-saturation":   {Status: Answers, Note: "reads 100 (menu 50)"},
+		"magenta-hue":          {Status: Answers, Note: "reads 50"},
+		"yellow-saturation":    {Status: Answers, Note: "reads 100 (menu 50)"},
+		"yellow-hue":           {Status: Tested, Note: "menu 50 to 52 read 50 to 52; writing 50 read back 50"},
 		"horizontal-frequency": {Status: Answers, Note: "reads 2 with a maximum of 34464, at a 151 kHz line rate. As one 24-bit number, 2<<16|34464, that's 165.5 kHz, so how to read it isn't known; ddcutil shows 2 Hz"},
 		"vertical-frequency":   {Status: Tested, Note: "read 100.50 in a 99.98 Hz mode, as ddcutil does"},
 		"subpixel-layout":      {Status: Tested, Note: "rgb-vertical"},

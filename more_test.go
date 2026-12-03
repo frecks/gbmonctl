@@ -207,7 +207,6 @@ func TestInformationFormats(t *testing.T) {
 		"mccs-version":       {514, "2.2"},
 		"firmware-level":     {1, "0.1"},
 		"vertical-frequency": {10050, "100.50"},
-		"display-scaling":    {5, "max-vertical-stretched (5)"},
 		"controller":         {9, "realtek (9)"},
 		"subpixel-layout":    {1, "rgb-vertical (1)"},
 		"display-technology": {3, "lcd (3)"},
@@ -281,5 +280,29 @@ func TestKnownCodes(t *testing.T) {
 	}
 	if p := knownCodesPath("A/B"); !strings.HasSuffix(p, "/codes-A_B.json") {
 		t.Errorf("unsafe model name gave path %q", p)
+	}
+}
+
+func TestLearnedProps(t *testing.T) {
+	props := propsFor("M34WQ")
+	want := map[string]uint16{
+		"kvm": 0xe06a, "display-mode": 0x86,
+		"red-saturation": 0xe073, "red-hue": 0xe074,
+		"green-saturation": 0xe075, "magenta-hue": 0xe07c,
+		"yellow-saturation": 0xe07d, "yellow-hue": 0xe07e,
+	}
+	for name, code := range want {
+		p, ok := lookup(props, name)
+		if !ok || p.Code != code || p.Access != RW {
+			t.Errorf("%s: got %+v, want a writable %#x", name, p, code)
+		}
+	}
+	p, _ := lookup(props, "red-saturation")
+	if written(p, 104) != 52 || formatValue(p, 104) != "52 (reads 104)" {
+		t.Errorf("saturation scale: written(104) = %d, formatValue(104) = %q", written(p, 104), formatValue(p, 104))
+	}
+	p, _ = lookup(props, "display-scaling")
+	if got := formatValue(p, 5); got != "max-vertical-stretched (5)" {
+		t.Errorf("display-scaling: formatValue(5) = %q", got)
 	}
 }

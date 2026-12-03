@@ -379,7 +379,13 @@ func cmdShow(g globals, args []string) error {
 			printShow(p.Name, formatValue(p, int(c)), nil)
 			continue
 		}
-		printShow(p.Name, fmt.Sprintf("%-20s max %s", formatValue(p, int(c)), formatValue(p, int(mx))), nil)
+		maxText := formatValue(p, int(mx))
+		if p.Max > 0 {
+			// The property's own maximum, in the units set takes, wins over
+			// the one the monitor reports.
+			maxText = formatWritten(p, p.Max)
+		}
+		printShow(p.Name, fmt.Sprintf("%-20s max %s", formatValue(p, int(c)), maxText), nil)
 	}
 	return nil
 }

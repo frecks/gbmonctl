@@ -170,14 +170,27 @@ and ~learn~ searches only when there's no list yet, or with ~-rescan~. With the
 list, ~learn~ is ready in about a minute, and each reading after a change takes
 about 30 seconds. Every search, including ~scan -prefix e0~, adds to the list.
 
-On the M34WQ, the System menu's Input Auto Switch, Auto Power Off, Standby
-Charge, and Resolution Notice changed no code in ~learn~, so they can't be read.
+On the M34WQ, ~learn~ found these:
 
-On the M34WQ, these answer but have no name yet: ~e0 68~, ~6a~, ~6e~, ~70~,
-~71~, ~72~, and ~73~ to ~7e~, which alternate 100 and 50 and look like six-axis
-colour hue and saturation. ~e0 68~ may be a bit mask of connected cables: it
-read 13 whenever the Type-C upstream cable was connected, and 5 without. ~e0 40~ to ~48~, the Dashboard's items according to
-megabyte, read a different power of 2 each.
+| Menu setting                | Code                 | gbmonctl name                     |
+|-----------------------------+----------------------+-----------------------------------|
+| KVM on or off               | ~e0 6a~              | ~kvm~                             |
+| Gaming > Display Mode       | ~86~ (MCCS)          | ~display-mode~: Full 2, Aspect 5  |
+| 6 axis Color, R to Y        | ~e0 73~ to ~e0 7e~   | ~red-saturation~ to ~yellow-hue~  |
+
+The six-axis codes are pairs, saturation then hue, in the menu's order: red,
+green, blue, cyan, magenta, yellow. Saturation is written in menu units, 0 to
+100, but reads back doubled, so gbmonctl halves it.
+
+These changed no code, so they can't be read over USB: Input Auto Switch, Auto
+Power Off, Standby Charge, Resolution Notice, Type-C Compatibility, Mute, RGB PC
+Range, Overscan, DCR (Picture > Custom 1 > DCR), and Display Alignment. After
+most System-menu changes, ~osd-lock~ (~ca~) flipped between 1 and 2.
+
+These answer but have no name yet: ~e0 68~, ~6e~, ~70~, ~71~, and ~72~. ~e0 68~
+may be a bit mask of connected cables: it read 13 whenever the Type-C upstream
+cable was connected, and 5 without. ~e0 40~ to ~48~, the Dashboard's items
+according to megabyte, read a different power of 2 each.
 
 * Protocol
 
@@ -217,10 +230,8 @@ model in ~e0 5e~, comes back longer: ~6e 8a 02 00 e0 5e ff M 3 4 W Q CHK~.
 
 * To do
 
-- Name the M34WQ settings that have no code yet: DCR, Display Mode, RGB PC
-  Range, Overscan, the HDR settings, PBP Mode, Mute, Type-C Compatibility, KVM
-  on or off, Display Alignment, Save and Load Settings, and six-axis colour.
-  ~learn~ finds the readable ones.
+- Name ~e0 6e~, ~70~, ~71~, and ~72~ on the M34WQ. The menu settings left to try
+  with ~learn~ are the HDR settings, OSD Lock, and Save and Load Settings.
 - Check the write-only commands on the M34WQ by watching the screen:
   ~display-switch~, ~audio-switch~, ~timer-set~, ~count~, and the Dashboard
   values.

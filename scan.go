@@ -30,7 +30,7 @@ type scanFile struct {
 func codeKey(code uint16) string { return fmt.Sprintf("%04x", code) }
 
 // searchTries is how many times a search through every code tries each one.
-// A code that doesn't exist costs every try, and with two, an existing code
+// A code that doesn't answer costs every try, and with two, an existing code
 // is missed about once in 600 reads. The known-codes list makes up for that,
 // because every search adds to it.
 const searchTries = 2

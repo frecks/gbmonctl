@@ -159,12 +159,12 @@ than one monitor connected, a command needs one of these.
 Gigabyte's settings are sub-addresses of VCP code ~0xE0~. To find the one
 behind a menu setting, run ~gbmonctl learn~, change the setting in the
 monitor's menu, and press Enter. It shows which codes changed. ~scan~ and
-~diff~ do the same by hand. Settings that the monitor doesn't report, such as
-commands, can't be found this way.
+~diff~ do the same by hand. It finds only settings that change a code that
+answers a read, so a setting it doesn't find may still be reachable another way.
 
 Searching all 256 sub-addresses takes about 3 minutes, mostly on the ones that
-don't exist: the bridge answers those with its previous reply, which looks the
-same as a dropped request, so each gets a second try. So gbmonctl keeps the
+don't answer: the bridge answers those with its previous reply, and no way has
+been found to tell that from a dropped request, so each gets a second try. So gbmonctl keeps the
 sub-addresses that answered a search in ~$XDG_CACHE_HOME/gbmonctl/codes-MODEL.json~,
 and ~learn~ searches only when there's no list yet, or with ~-rescan~. With the
 list, ~learn~ is ready in about a minute, and each reading after a change takes
@@ -182,9 +182,11 @@ The six-axis codes are pairs, saturation then hue, in the menu's order: red,
 green, blue, cyan, magenta, yellow. Saturation is written in menu units, 0 to
 100, but reads back doubled, so gbmonctl halves it.
 
-These changed no code, so they can't be read over USB: Input Auto Switch, Auto
-Power Off, Standby Charge, Resolution Notice, Type-C Compatibility, Mute, RGB PC
-Range, Overscan, DCR (Picture > Custom 1 > DCR), and Display Alignment. After
+These changed none of the codes that answer, so no way to read them has been
+found yet: Input Auto Switch, Auto Power Off, Standby Charge, Resolution Notice,
+Type-C Compatibility, Mute, RGB PC Range, Overscan, DCR (Picture > Custom 1 >
+DCR), and Display Alignment. The manual also lists USB Charge, which wasn't in
+the tested monitor's menu. After
 most System-menu changes, ~osd-lock~ (~ca~) flipped between 1 and 2.
 
 These answer but have no name yet: ~e0 68~, ~6e~, ~70~, ~71~, and ~72~. ~e0 68~
@@ -209,17 +211,18 @@ model in ~e0 5e~, comes back longer: ~6e 8a 02 00 e0 5e ff M 3 4 W Q CHK~.
 
 - ~CHK~ is the XOR of the message's bytes, from ~51~. The monitor needs the
   byte to be there. Without it, a write is ignored.
-- For a code that doesn't exist, the bridge repeats its previous reply, so a
+- For a code that doesn't answer, the bridge repeats its previous reply, so a
   reply only counts if it echoes the code that was asked for.
 - The bridge drops messages that come too close together, so gbmonctl leaves
   at least 120 ms between transfers.
-- ~e0~ alone isn't a setting. The monitor takes whatever byte follows it as
-  the sub-address, so a plain read, ~51 82 01 e0 32~, answers for ~e0 32~,
-  because ~32~ is the checksum. gbmonctl refuses ~0xe0~ without a sub-address,
+- No setting has been found at ~e0~ alone. In the reads tried, the monitor
+  took whatever byte followed it as the sub-address, so a plain read,
+  ~51 82 01 e0 32~, answered for ~e0 32~, because ~32~ is the checksum. gbmonctl refuses ~0xe0~ without a sub-address,
   and ~scan -prefix 00~ skips it.
-- The bridge only reaches DDC/CI, at I²C address ~6e~: reads at ~a0~, the EDID,
-  fail with ~EPIPE~. The capabilities request, ~f3~, answers with an empty
-  string over USB, though the monitor has one over the video cable.
+- No way to reach the EDID through the bridge has been found: reads at I²C
+  address ~a0~ failed with ~EPIPE~ in every variant tried. The capabilities
+  request, ~f3~, answered with an empty string over USB in every request tried,
+  though the monitor has one over the video cable.
 
 * Credits
 

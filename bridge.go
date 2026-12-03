@@ -19,7 +19,7 @@ package main
 //  3. A GET_REPORT for input report 0, which returns the reply. The bridge
 //     never sends input reports on its own, so a plain Read() times out.
 //
-// For a code that doesn't exist, the bridge hands back whatever reply it
+// For a code that doesn't answer, the bridge hands back whatever reply it
 // holds, which can be the answer to an earlier request. A reply only counts
 // when it echoes the code that was asked for.
 //
@@ -76,13 +76,14 @@ func bridgeReport(read bool, length int, payload []byte) []byte {
 }
 
 // gigabytePrefix is the VCP code whose sub-addresses are Gigabyte's settings.
-// It isn't a setting itself: the monitor takes whatever byte follows it as
-// the sub-address, so a plain 0xE0 read, "51 82 01 e0 32", reads e0 32,
-// because 0x32 is the checksum. gbmonctl never sends it without one.
+// No setting has been found at 0xE0 alone: in the reads tried, the monitor
+// took whatever byte followed it as the sub-address, so a plain 0xE0 read,
+// "51 82 01 e0 32", read e0 32, because 0x32 is the checksum. gbmonctl never
+// sends it without one.
 const gigabytePrefix = 0xe0
 
-var errBarePrefix = errors.New("0xe0 alone isn't a setting: it's the prefix of Gigabyte's settings, such as 0xe00e. " +
-	"Without a sub-address, the monitor takes the checksum as one, so it would read or write an unknown setting")
+var errBarePrefix = errors.New("0xe0 needs a sub-address: it's the prefix of Gigabyte's settings, such as 0xe00e. " +
+	"Without one, the monitor took the checksum as the sub-address in the reads tried, so it would read or write an unknown setting")
 
 // codeBytes is a VCP code as sent: one byte, or two for Gigabyte's 0xE0xx.
 func codeBytes(code uint16) []byte {
@@ -123,8 +124,8 @@ func setVCPPayload(code uint16, value []byte) []byte {
 }
 
 // errStale means the bridge handed back an earlier reply, which is what
-// happens for codes that can be set but not read, or that don't exist.
-var errStale = errors.New("no answer for this code (the monitor can't read it, or it doesn't exist)")
+// happens for codes that don't answer a read, and for lost requests.
+var errStale = errors.New("no answer for this code (it doesn't answer a read, or the request was lost)")
 
 // errUnsupported means the monitor answered, and said it doesn't have the code.
 var errUnsupported = errors.New("the monitor reports that it doesn't support this code")
@@ -186,9 +187,9 @@ func parseTextReply(b []byte, code uint16) (string, error) {
 	return strings.TrimRight(string(t), "\x00 "), nil
 }
 
-// defaultTries is how many times a read is tried. A code that doesn't exist
-// gets the bridge's previous reply back, which can't be told apart from a
-// dropped request, so it uses every try.
+// defaultTries is how many times a read is tried. A code that doesn't answer
+// gets the bridge's previous reply back, and no way has been found to tell
+// that from a dropped request, so it uses every try.
 const defaultTries = 3
 
 type monitor struct {

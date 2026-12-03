@@ -114,10 +114,10 @@ var pipOnly = Need{Prop: "pip-mode", Values: []int{1}, Why: "only in PIP mode"}
 // Codes on M34WQ with no known meaning yet: e0 68, 6e, 70, 71, and 72. e0 68
 // may be a bit mask of connected cables, with 8 for the Type-C upstream: on two
 // monitors, it read 13 whenever the Type-C cable was connected, and 5 without.
-// learn on 2026-12-03 found that none of them follows a menu setting: Input
+// learn on 2026-12-03 found none of them following a menu setting: Input
 // Auto Switch, Auto Power Off, Standby Charge, Resolution Notice, Type-C
 // Compatibility, Mute, RGB Range, Overscan, DCR, and Display Alignment changed
-// no code, so they can't be read over USB.
+// none of the codes that answer. No way to read them has been found yet.
 
 var baseProps = []Property{
 	// KVM

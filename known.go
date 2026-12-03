@@ -2,7 +2,7 @@ package main
 
 // The known-codes list: for each model, the e0 sub-addresses that have
 // answered a search. A search through all 256 takes minutes, mostly on the
-// ones that don't exist, so learn searches only when there's no list yet.
+// ones that don't answer, so learn searches only when there's no list yet.
 // Each search adds to the list and never removes from it, so a code that a
 // search misses once isn't lost.
 

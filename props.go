@@ -272,7 +272,7 @@ type modelNote struct {
 // e0 5e. An M34WQ was scanned on 2026-12-02: 68 sub-addresses of e0 answer.
 var modelNotes = map[string]map[string]modelNote{
 	"M34WQ": {
-		"kvm-switch": {Status: Tested, Note: "0 and 1 each tested from both upstreams; the hub reconnects on the other cable within a second. It may report the current upstream: one monitor read 0 on USB-B, another 1 on Type-C"},
+		"kvm-switch":         {Status: Tested, Note: "0 and 1 each tested from both upstreams; the hub reconnects on the other cable within a second. It may report the current upstream: one monitor read 0 on USB-B, another 1 on Type-C"},
 		"kvm-usb-b-input":    {Status: Answers, Note: "matched the KVM Wizard setting"},
 		"kvm-type-c-input":   {Status: Answers, Note: "matched the KVM Wizard setting"},
 		"timer":              {Status: Answers},

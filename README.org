@@ -53,6 +53,23 @@ The control device is part of the monitor's USB hub, so it's only on the
 computer that the monitor's KVM gives USB to. If ~fwupd~ deletes the hidraw
 device, see https://github.com/kelvie/gbmonctl/issues/1.
 
+** Shell completion
+
+gbmonctl completes its commands, flags, property names, the labels of a
+property's values, and the monitor names from its config file, in bash and
+fish. Completion never opens a monitor. Install the script for your shell:
+
+#+begin_src sh
+gbmonctl completion bash > ~/.local/share/bash-completion/completions/gbmonctl
+gbmonctl completion fish > ~/.config/fish/completions/gbmonctl.fish
+#+end_src
+
+Bash needs the bash-completion package. The scripts ask the gbmonctl on your
+~PATH~ for the candidates, so they stay current when you update gbmonctl. Value
+labels are the general ones unless you give ~-model~ first, as in ~gbmonctl
+-model M34WQ set colour-mode~, because completion doesn't ask the monitor its
+model.
+
 * Use
 
 #+begin_example

@@ -29,6 +29,7 @@ Commands:
   scan [-prefix e0] [FILE]  read every sub-address of a code, as JSON
   diff A B                  list the sub-addresses whose values differ between two scans
   learn                     find which code a menu setting uses: scan, change it, scan again
+  completion bash|fish      print a shell completion script; see the README to install it
 
 PROP is a name from props. CODE is a VCP code in hexadecimal, such as 0x10 or
 0xe00e. VALUE is a number, a label from props, x,y for a position, or mm:ss
@@ -52,22 +53,17 @@ type globals struct {
 func main() {
 	log.SetFlags(0)
 	var g globals
-	flag.StringVar(&g.sel.Monitor, "monitor", "", "which monitors: names from the config file, indexes from list, or all, separated by commas")
-	flag.StringVar(&g.sel.Monitor, "mon", "", "short for -monitor")
-	flag.StringVar(&g.sel.Port, "port", "", "the monitor whose hub is on this USB port, such as 1-7 (Linux)")
-	flag.StringVar(&g.sel.Device, "device", "", "the monitor at this hidapi path, such as /dev/hidraw3")
-	flag.StringVar(&g.model, "model", "", "use this model's property notes instead of asking the monitor, such as M34WQ")
-	flag.BoolVar(&g.force, "force", false, "write even if a property is hazardous, out of range, or its preconditions aren't met")
-	flag.BoolVar(&g.noVerify, "no-verify", false, "don't read a value back after writing it")
-	flag.BoolVar(&g.dryRun, "n", false, "dry run: print the message set would send, and send nothing")
-	prop := flag.String("prop", "", "(original) property to set")
-	propNum := flag.Uint("propNum", 0, "(original) property code to set instead of -prop")
-	val := flag.Int("val", -1, "(original) value to set")
-	get := flag.String("get", "", "(original) property to read, or all")
+	var legacy legacyArgs
+	defineFlags(flag.CommandLine, &g, &legacy)
+	prop, propNum, val, get := &legacy.prop, &legacy.propNum, &legacy.val, &legacy.get
 	flag.Usage = func() {
 		fmt.Fprint(flag.CommandLine.Output(), usage)
 		flag.PrintDefaults()
 		fmt.Fprintf(flag.CommandLine.Output(), "%s\nNames for monitors go in %s, one per line: NAME PORT [PORT...]\n", legacyUsage, configPath())
+	}
+	if len(os.Args) > 1 && os.Args[1] == "__complete" {
+		complete(os.Stdout, flag.CommandLine, os.Args[2:])
+		return
 	}
 	flag.Parse()
 
@@ -96,6 +92,29 @@ func main() {
 	if err := run(g, args[0], args[1:]); err != nil {
 		fail(err)
 	}
+}
+
+// legacyArgs holds the original gbmonctl's flags.
+type legacyArgs struct {
+	prop    string
+	propNum uint
+	val     int
+	get     string
+}
+
+func defineFlags(fs *flag.FlagSet, g *globals, l *legacyArgs) {
+	fs.StringVar(&g.sel.Monitor, "monitor", "", "which monitors: names from the config file, indexes from list, or all, separated by commas")
+	fs.StringVar(&g.sel.Monitor, "mon", "", "short for -monitor")
+	fs.StringVar(&g.sel.Port, "port", "", "the monitor whose hub is on this USB port, such as 1-7 (Linux)")
+	fs.StringVar(&g.sel.Device, "device", "", "the monitor at this hidapi path, such as /dev/hidraw3")
+	fs.StringVar(&g.model, "model", "", "use this model's property notes instead of asking the monitor, such as M34WQ")
+	fs.BoolVar(&g.force, "force", false, "write even if a property is hazardous, out of range, or its preconditions aren't met")
+	fs.BoolVar(&g.noVerify, "no-verify", false, "don't read a value back after writing it")
+	fs.BoolVar(&g.dryRun, "n", false, "dry run: print the message set would send, and send nothing")
+	fs.StringVar(&l.prop, "prop", "", "(original) property to set")
+	fs.UintVar(&l.propNum, "propNum", 0, "(original) property code to set instead of -prop")
+	fs.IntVar(&l.val, "val", -1, "(original) value to set")
+	fs.StringVar(&l.get, "get", "", "(original) property to read, or all")
 }
 
 func fail(err error) {
@@ -207,6 +226,11 @@ func run(g globals, cmd string, args []string) error {
 		return cmdDiff(args[0], args[1])
 	case "learn":
 		return cmdLearn(g, args)
+	case "completion":
+		if len(args) != 1 {
+			return errors.New("completion takes a shell: bash or fish")
+		}
+		return cmdCompletion(os.Stdout, args[0])
 	}
 	return fmt.Errorf("unknown command %q; see gbmonctl -h", cmd)
 }

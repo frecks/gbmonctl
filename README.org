@@ -4,7 +4,8 @@
 
 A command-line tool that reads and changes the settings of Gigabyte monitors
 over their USB control device, the Realtek HID bridge (USB ID ~0bda:1100~) that
-Gigabyte's OSD Sidekick app uses.
+Gigabyte's OSD Sidekick app uses, or on Linux over the video cable's DDC/CI
+channel.
 
 This is a fork of [[https://github.com/kelvie/gbmonctl][kelvie/gbmonctl]], extended to cover the on-screen menu of
 the Gigabyte M34WQ. It adds:
@@ -15,6 +16,8 @@ the Gigabyte M34WQ. It adds:
 - Read-back after every write, because the monitor doesn't acknowledge writes
   and sometimes drops one.
 - Several monitors: choose one by name, USB port, or index.
+- The video cable's DDC/CI channel, for a monitor whose USB goes to another
+  computer.
 - ~dump~ and ~restore~, ~toggle~, and ~scan~, ~diff~, and ~learn~ for finding
   more settings.
 - Checks before a write: the value's range, preconditions such as "RGB only in
@@ -50,7 +53,9 @@ sorts before ~73-seat-late.rules~, so rename it, for example to
 ~70-gigabyte-monitor.rules~, if your distribution doesn't have a ~plugdev~ group.
 
 The control device is part of the monitor's USB hub, so it's only on the
-computer that the monitor's KVM gives USB to. If ~fwupd~ deletes the hidraw
+computer that the monitor's KVM gives USB to. On Linux, gbmonctl can reach the
+other monitors over the video cable instead, as described in [[*Over the video
+cable][Over the video cable]]. If ~fwupd~ deletes the hidraw
 device, see https://github.com/kelvie/gbmonctl/issues/1.
 
 ** Shell completion
@@ -136,6 +141,32 @@ Use ~-monitor DP-1~, ~-monitor 0x17a4~ for a serial, ~-monitor DP-1,DP-2~, or
 ~-monitor all~. ~-monitor 0~ chooses by index from ~list~, ~-port 1-7~ by the
 USB port of the monitor's hub, and ~-device /dev/hidraw3~ by path. With more
 than one monitor connected, a command needs one of these.
+
+** Over the video cable
+
+Gigabyte's settings answer over the video cable's DDC/CI channel too, the I²C
+bus that ~ddcutil~ uses, with the same messages as through the control device.
+They're sub-addresses of ~0xE0~, and no way to send them with ~ddcutil~ has
+been found, but gbmonctl sends them. On an M34WQ, every setting tried there read the same as through
+USB, and writes took effect. It's faster, about 0.16 s for a ~get~ against
+0.7 s through USB, and it reaches a monitor whose KVM gives USB to another
+computer, but only while the monitor shows this computer's picture.
+
+~-via~ chooses the channel:
+
+- ~auto~, the default: a monitor's control device, if this computer has it,
+  and its video output's I²C bus otherwise. ~list~ shows which.
+- ~usb~: only control devices, as before ~-via~ existed.
+- ~i2c~: only video outputs' I²C buses, which needs the same access as
+  ~ddcutil~, such as membership of the ~i2c~ group.
+
+#+begin_example
+$ gbmonctl -via i2c list
+[0] /dev/i2c-4 over I2C (DP-1, serial 0x17a4) model M34WQ
+[1] /dev/i2c-5 over I2C (DP-2, serial 0x1a7f) model M34WQ
+#+end_example
+
+Over I²C, ~-device /dev/i2c-4~ chooses a bus, and ~-port~ doesn't apply.
 
 ** Safety
 
@@ -239,5 +270,7 @@ model in ~e0 5e~, comes back longer: ~6e 8a 02 00 e0 5e ff M 3 4 W Q CHK~.
   ~display-switch~, ~audio-switch~, ~timer-set~, ~count~, and the Dashboard
   values.
 - Test two monitors at once.
+- Try the KVM switch, ~e0 69~, and the input, ~e0 2d~, over I²C. Reads of both
+  matched USB on an M34WQ, but no write to them was tried that way.
 - A daemon that sends CPU and GPU values to the Dashboard.
 - Custom crosshairs (~51 a2 03 e0 …~): needs a capture of OSD Sidekick.

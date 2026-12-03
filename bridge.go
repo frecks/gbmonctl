@@ -192,40 +192,58 @@ func parseTextReply(b []byte, code uint16) (string, error) {
 // that from a dropped request, so it uses every try.
 const defaultTries = 3
 
+// channel carries DDC/CI messages to one monitor: through its USB control
+// device, or over the I2C bus of the video output it's on.
+type channel interface {
+	// request sends one Get VCP request, and returns the bytes that hold the
+	// reply, which may be stale.
+	request(code uint16) ([]byte, error)
+	// write sends one Set VCP message. Monitors don't acknowledge writes.
+	write(code uint16, value []byte) error
+	Close() error
+}
+
 type monitor struct {
-	dev   *hid.Device
+	ch    channel
 	info  deviceInfo
-	last  time.Time
 	tries int // how many times to try a read; 0 means defaultTries
 }
 
-func (m *monitor) Close() { m.dev.Close() }
+func (m *monitor) Close() { m.ch.Close() }
+
+// hidChannel is a monitor's USB control device.
+type hidChannel struct {
+	dev  *hid.Device
+	last time.Time
+}
+
+func (h *hidChannel) Close() error { return h.dev.Close() }
 
 // send writes one output report, keeping at least minGap after the previous
 // transfer.
-func (m *monitor) send(buf []byte) error {
-	if d := minGap - time.Since(m.last); d > 0 {
+func (h *hidChannel) send(buf []byte) error {
+	if d := minGap - time.Since(h.last); d > 0 {
 		time.Sleep(d)
 	}
-	_, err := m.dev.Write(buf)
-	m.last = time.Now()
+	_, err := h.dev.Write(buf)
+	h.last = time.Now()
 	return err
 }
 
 // request runs the three steps of a read once, and returns the input report.
-func (m *monitor) request(code uint16) ([]byte, error) {
+func (h *hidChannel) request(code uint16) ([]byte, error) {
 	payload := getVCPPayload(code)
-	if err := m.send(bridgeReport(false, len(payload), payload)); err != nil {
+	if err := h.send(bridgeReport(false, len(payload), payload)); err != nil {
 		return nil, err
 	}
 	time.Sleep(30 * time.Millisecond) // on top of minGap: DDC/CI asks for 40 ms before a reply is read
-	if err := m.send(bridgeReport(true, ddcReplyLen, nil)); err != nil {
+	if err := h.send(bridgeReport(true, ddcReplyLen, nil)); err != nil {
 		return nil, err
 	}
 	time.Sleep(100 * time.Millisecond)
 	in := make([]byte, 193)
-	n, err := m.dev.GetInputReport(in)
-	m.last = time.Now()
+	n, err := h.dev.GetInputReport(in)
+	h.last = time.Now()
 	if err != nil {
 		return nil, err
 	}
@@ -233,6 +251,24 @@ func (m *monitor) request(code uint16) ([]byte, error) {
 		log.Printf("code %#x reply:\n%s", code, hex.Dump(in[:min(n, 32)]))
 	}
 	return in[:n], nil
+}
+
+func (h *hidChannel) write(code uint16, value []byte) error {
+	payload := setVCPPayload(code, value)
+	if debug {
+		log.Printf("set %#x: % x", code, payload)
+	}
+	return h.send(bridgeReport(false, len(payload), payload))
+}
+
+// i2cMessage turns a message built for the control device into one for an
+// I2C bus, with the checksum that DDC/CI defines: the XOR of the display's
+// address, 0x6e, and every byte of the message. Over USB, the monitor doesn't
+// seem to check the checksum; over I2C, both forms were answered in tests on
+// an M34WQ, and the standard one is used.
+func i2cMessage(payload []byte) []byte {
+	msg := append([]byte(nil), payload[:len(payload)-1]...)
+	return append(msg, ddcChecksum(msg)^0x6e)
 }
 
 // readRaw reads one code, retrying, and passes each reply to parse until it
@@ -252,7 +288,7 @@ func (m *monitor) readRaw(code uint16, parse func([]byte) error) error {
 			time.Sleep(300 * time.Millisecond)
 		}
 		var in []byte
-		if in, err = m.request(code); err != nil {
+		if in, err = m.ch.request(code); err != nil {
 			continue
 		}
 		if err = parse(in); err == nil || errors.Is(err, errUnsupported) {
@@ -286,17 +322,13 @@ func (m *monitor) writeVCP(code uint16, value []byte) error {
 	if code == gigabytePrefix {
 		return errBarePrefix
 	}
-	payload := setVCPPayload(code, value)
-	if debug {
-		log.Printf("set %#x: % x", code, payload)
-	}
 	// The bridge sometimes refuses a transfer with EPIPE; then nothing was sent.
 	var err error
 	for attempt := 0; attempt < 3; attempt++ {
 		if attempt > 0 {
 			time.Sleep(300 * time.Millisecond)
 		}
-		if err = m.send(bridgeReport(false, len(payload), payload)); err == nil {
+		if err = m.ch.write(code, value); err == nil {
 			return nil
 		}
 	}

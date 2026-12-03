@@ -6,6 +6,11 @@ package main
 // reports a serial number. On Linux, gbmonctl reads the USB port of the
 // monitor's hub from sysfs, such as 1-7, and names the monitor after the video
 // output it's on, such as DP-1, as described in identify.go.
+//
+// A monitor can also be reached over its video output's I2C bus, as
+// described in i2c_linux.go. With -via auto, the default, a monitor is used
+// through its control device when this computer has one for it, and over I2C
+// otherwise, such as when its KVM gives USB to another computer.
 
 import (
 	"fmt"
@@ -20,7 +25,8 @@ import (
 
 type deviceInfo struct {
 	Index int    // position in the sorted list, for -mon
-	Path  string // hidapi path, such as /dev/hidraw3
+	Path  string // hidapi path, such as /dev/hidraw3, or the I2C bus, such as /dev/i2c-4
+	I2C   bool   // reached over the video output's I2C bus, not a control device
 	Port  string // USB port of the monitor's hub, such as 1-7; empty if unknown
 	Name  string // the video output the monitor is on, such as DP-1; empty if unknown
 	// Serial is the monitor's EDID serial number, such as 0x1a7f.
@@ -32,6 +38,9 @@ type deviceInfo struct {
 
 func (d deviceInfo) String() string {
 	s := fmt.Sprintf("[%d] %s", d.Index, d.Path)
+	if d.I2C {
+		s += " over I2C"
+	}
 	if d.Port != "" {
 		s += " port " + d.Port
 	}
@@ -68,9 +77,15 @@ func hubPort(path string) string {
 	return port
 }
 
-// listDevices returns every control device, sorted by path, and with names,
-// if name is true.
-func listDevices(name bool) ([]deviceInfo, error) {
+// Values of -via.
+const (
+	viaAuto = "auto"
+	viaUSB  = "usb"
+	viaI2C  = "i2c"
+)
+
+// usbDevices returns every control device, sorted by path.
+func usbDevices() ([]deviceInfo, error) {
 	if err := hid.Init(); err != nil {
 		return nil, err
 	}
@@ -83,13 +98,60 @@ func listDevices(name bool) ([]deviceInfo, error) {
 		return nil, err
 	}
 	sort.Slice(devs, func(i, j int) bool { return devs[i].Path < devs[j].Path })
+	return devs, nil
+}
+
+// listDevices returns the monitors that via reaches: control devices first,
+// sorted by path, then outputs reached over I2C. Control devices are named if
+// name is true, and always with via auto, which needs the names to leave out
+// the outputs that a control device already reaches.
+func listDevices(name bool, via string) ([]deviceInfo, error) {
+	var devs []deviceInfo
+	switch via {
+	case viaAuto, viaUSB:
+		usb, err := usbDevices()
+		if err != nil && via == viaUSB {
+			return nil, err
+		}
+		devs = usb
+	case viaI2C:
+	default:
+		return nil, fmt.Errorf("-via is %q; it takes auto, usb, or i2c", via)
+	}
+	var conns []connector
+	if via != viaUSB {
+		conns = listConnectors()
+	}
+	if name || len(conns) > 0 && len(devs) > 0 {
+		identify(devs)
+	}
+	devs = withI2C(devs, conns)
 	for i := range devs {
 		devs[i].Index = i
 	}
-	if name {
-		identify(devs)
-	}
 	return devs, nil
+}
+
+// withI2C adds the outputs that no control device in devs reaches, to be
+// reached over I2C. An output that an unnamed control device could be on
+// counts as reached, so that no monitor is listed twice.
+func withI2C(devs []deviceInfo, conns []connector) []deviceInfo {
+	reached := map[string]bool{}
+	for _, d := range devs {
+		if d.Name != "" {
+			reached[d.Name] = true
+		}
+		for _, u := range d.Unsure {
+			reached[u] = true
+		}
+	}
+	for _, c := range conns {
+		if reached[c.Name] || c.Bus == "" {
+			continue
+		}
+		devs = append(devs, deviceInfo{Path: c.Bus, I2C: true, Name: c.Name, Serial: c.Serial})
+	}
+	return devs
 }
 
 // selector says which monitors a command acts on. With none of its fields
@@ -128,7 +190,7 @@ func (d deviceInfo) is(want string) bool {
 
 func (s selector) choose(devs []deviceInfo) ([]deviceInfo, error) {
 	if len(devs) == 0 {
-		return nil, fmt.Errorf("no Gigabyte control device (%04x:%04x) found. Is the monitor's KVM giving USB to a cable to this computer?", vendorID, productID)
+		return nil, fmt.Errorf("no Gigabyte monitor found: no control device (%04x:%04x), and no video output with a Gigabyte monitor and a DDC bus. Is the monitor's KVM giving USB to a cable to this computer, or is it showing this computer's picture?", vendorID, productID)
 	}
 	var out []deviceInfo
 	switch {
@@ -180,9 +242,16 @@ func describe(devs []deviceInfo) string {
 }
 
 func openDevice(d deviceInfo) (*monitor, error) {
+	if d.I2C {
+		ch, err := openI2C(d.Path)
+		if err != nil {
+			return nil, err
+		}
+		return &monitor{ch: ch, info: d}, nil
+	}
 	dev, err := hid.OpenPath(d.Path)
 	if err != nil {
 		return nil, fmt.Errorf("opening %s: %w", d.Path, err)
 	}
-	return &monitor{dev: dev, info: d}, nil
+	return &monitor{ch: &hidChannel{dev: dev}, info: d}, nil
 }

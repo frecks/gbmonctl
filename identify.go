@@ -15,6 +15,7 @@ package main
 import (
 	"encoding/binary"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -32,6 +33,21 @@ type connector struct {
 
 // listConnectors is a variable so that tests can replace it.
 var listConnectors = connectors
+
+// ddcRead reads a standard VCP code over an output's DDC bus.
+func ddcRead(bus string, code uint16) (uint16, error) {
+	if bus == "" {
+		return 0, errors.New("no DDC bus")
+	}
+	ch, err := openI2C(bus)
+	if err != nil {
+		return 0, err
+	}
+	m := &monitor{ch: ch}
+	defer m.Close()
+	cur, _, err := m.readVCP(code)
+	return cur, err
+}
 
 // parseEDID returns the manufacturer ID, monitor name, and serial number from
 // an EDID's base block.

@@ -462,13 +462,33 @@ func lookup(props []Property, name string) (Property, bool) {
 }
 
 // rawProperty is a property for a code given by number, such as 0xe068.
-func rawProperty(props []Property, code uint16) Property {
-	for _, p := range props {
-		if p.Code == code {
+// rawProperty returns the property with code that can be read, if read is
+// true, or written, or else the first with code. A code shared by a command
+// and a reading, such as 0xe069, is read by its reading. A code with no
+// property is used raw, and so is a code read whose properties can't be read,
+// such as 0x60.
+func rawProperty(props []Property, code uint16, read bool) Property {
+	var first *Property
+	for i, p := range props {
+		if p.Code != code {
+			continue
+		}
+		if read && (p.Access == RO || p.Access == RW) || !read && p.Access != RO {
 			return p
 		}
+		if first == nil {
+			first = &props[i]
+		}
 	}
-	return Property{Name: fmt.Sprintf("%#x", code), Code: code, Access: RW, Max: 0xffff}
+	raw := Property{Name: fmt.Sprintf("%#x", code), Code: code, Access: RW, Max: 0xffff}
+	if read {
+		raw.Access = RO
+		return raw
+	}
+	if first != nil {
+		return *first
+	}
+	return raw
 }
 
 // groups returns the groups in table order.

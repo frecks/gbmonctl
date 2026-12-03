@@ -146,7 +146,7 @@ func flagValues(w io.Writer, name string) {
 		}
 		fmt.Fprintln(w, "all\tevery connected monitor")
 	case "port":
-		devs, _ := listDevices(false)
+		devs, _ := listDevices(false, viaUSB)
 		for _, d := range devs {
 			fmt.Fprintf(w, "%s\t%s\n", d.Port, d.Path)
 		}
@@ -161,6 +161,10 @@ func flagValues(w io.Writer, name string) {
 		}
 	case "device":
 		fmt.Fprintln(w, completeFiles)
+	case "via":
+		fmt.Fprintln(w, "auto\tUSB where this computer has the control device, I2C otherwise")
+		fmt.Fprintln(w, "usb\tonly control devices")
+		fmt.Fprintln(w, "i2c\tonly video outputs' DDC buses")
 	}
 }
 

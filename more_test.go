@@ -115,7 +115,7 @@ func TestTable(t *testing.T) {
 		}
 		// One code may have a command and a read-only property, such as
 		// kvm-switch and kvm-upstream, as long as the command comes first.
-		if other, ok := codes[p.Code]; ok && !(p.Access == RO && rawProperty(baseProps, p.Code).Access == Command) {
+		if other, ok := codes[p.Code]; ok && !(p.Access == RO && rawProperty(baseProps, p.Code, false).Access == Command) {
 			t.Errorf("code %#x is used by %s and %s", p.Code, other, p.Name)
 		}
 		codes[p.Code] = p.Name
@@ -225,10 +225,10 @@ func TestInformationFormats(t *testing.T) {
 }
 
 func TestBarePrefix(t *testing.T) {
-	if _, err := resolve(propsFor("M34WQ"), "0xe0"); !errors.Is(err, errBarePrefix) {
+	if _, err := resolve(propsFor("M34WQ"), "0xe0", false); !errors.Is(err, errBarePrefix) {
 		t.Errorf("resolve(0xe0) = %v, want errBarePrefix", err)
 	}
-	if _, err := resolve(propsFor("M34WQ"), "0xe032"); err != nil {
+	if _, err := resolve(propsFor("M34WQ"), "0xe032", false); err != nil {
 		t.Errorf("resolve(0xe032): %v", err)
 	}
 	for _, c := range prefixCodes(0) {
@@ -252,7 +252,7 @@ func TestBarePrefix(t *testing.T) {
 }
 
 func TestRefused(t *testing.T) {
-	p := rawProperty(propsFor(""), 0xe0d0)
+	p := rawProperty(propsFor(""), 0xe0d0, false)
 	if err := setProperty(nil, nil, p, 1, setOptions{force: true}); err == nil || !strings.Contains(err.Error(), "firmware") {
 		t.Errorf("e0 d0 should be refused, got %v", err)
 	}
@@ -304,5 +304,71 @@ func TestLearnedProps(t *testing.T) {
 	p, _ = lookup(props, "display-scaling")
 	if got := formatValue(p, 5); got != "max-vertical-stretched (5)" {
 		t.Errorf("display-scaling: formatValue(5) = %q", got)
+	}
+}
+
+func TestI2CMessage(t *testing.T) {
+	// Sent to an M34WQ's DDC bus on 2026-12-03, and answered.
+	got := i2cMessage(getVCPPayload(0xe002))
+	want := []byte{0x51, 0x83, 0x01, 0xe0, 0x02, 0x5f}
+	if !bytes.Equal(got, want) {
+		t.Errorf("get e0 02 over I2C: % x, want % x", got, want)
+	}
+	got = i2cMessage(setVCPPayload(0xe002, []byte{0, 0x0b}))
+	want = []byte{0x51, 0x85, 0x03, 0xe0, 0x02, 0x00, 0x0b}
+	cs := byte(0x6e)
+	for _, b := range want {
+		cs ^= b
+	}
+	if !bytes.Equal(got, append(want, cs)) {
+		t.Errorf("set e0 02 over I2C: % x", got)
+	}
+}
+
+func TestResolveReadOrWrite(t *testing.T) {
+	props := propsFor("M34WQ")
+	cases := []struct {
+		arg  string
+		read bool
+		name string
+	}{
+		{"0xe069", true, "kvm-upstream"},
+		{"0xe069", false, "kvm-switch"},
+		{"0x60", true, "0x60"},
+		{"0x60", false, "input-source"},
+		{"0x86", true, "display-scaling"},
+		{"kvm-switch", true, "kvm-switch"}, // a name is taken as given
+	}
+	for _, c := range cases {
+		p, err := resolve(props, c.arg, c.read)
+		if err != nil || p.Name != c.name {
+			t.Errorf("resolve(%s, read %v) = %q, %v; want %q", c.arg, c.read, p.Name, err, c.name)
+		}
+	}
+	if p, _ := resolve(props, "0x60", true); p.Access != RO {
+		t.Errorf("a raw read of 0x60 should be read-only, got %v", p.Access)
+	}
+}
+
+func TestWithI2C(t *testing.T) {
+	conns := []connector{
+		{Name: "DP-1", Bus: "/dev/i2c-4", Serial: "0x17a4"},
+		{Name: "DP-2", Bus: "/dev/i2c-5", Serial: "0x1a7f"},
+		{Name: "HDMI-A-1", Bus: "/dev/i2c-6", Serial: "0x1"},
+	}
+	usb := []deviceInfo{
+		{Path: "/dev/hidraw9", Name: "DP-2", Serial: "0x1a7f"},
+		{Path: "/dev/hidraw10", Unsure: []string{"HDMI-A-1"}},
+	}
+	got := withI2C(usb, conns)
+	if len(got) != 3 || !got[2].I2C || got[2].Name != "DP-1" || got[2].Path != "/dev/i2c-4" {
+		t.Errorf("only DP-1 should be added over I2C: %+v", got)
+	}
+	only := withI2C(nil, conns)
+	if len(only) != 3 {
+		t.Errorf("with no control devices, every output: %+v", only)
+	}
+	if !strings.Contains(only[0].String(), "/dev/i2c-4 over I2C (DP-1, serial 0x17a4)") {
+		t.Errorf("String: %s", only[0])
 	}
 }

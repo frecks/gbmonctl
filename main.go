@@ -12,7 +12,8 @@ import (
 )
 
 const usage = `gbmonctl reads and changes settings on Gigabyte monitors over their USB
-control device (Realtek 0bda:1100), the channel OSD Sidekick uses.
+control device (Realtek 0bda:1100), the channel OSD Sidekick uses, or on Linux
+over the video cable's DDC/CI channel (-via).
 
 Usage:
   gbmonctl [flags] COMMAND [ARGS]
@@ -44,6 +45,7 @@ The original flags still work: -prop NAME -val N, -propNum CODE -val N, and -get
 
 type globals struct {
 	sel      selector
+	via      string
 	model    string
 	force    bool
 	noVerify bool
@@ -106,7 +108,8 @@ func defineFlags(fs *flag.FlagSet, g *globals, l *legacyArgs) {
 	fs.StringVar(&g.sel.Monitor, "monitor", "", "which monitors: video outputs such as DP-1, EDID serials, indexes from list, or all, separated by commas")
 	fs.StringVar(&g.sel.Monitor, "mon", "", "short for -monitor")
 	fs.StringVar(&g.sel.Port, "port", "", "the monitor whose hub is on this USB port, such as 1-7 (Linux)")
-	fs.StringVar(&g.sel.Device, "device", "", "the monitor at this hidapi path, such as /dev/hidraw3")
+	fs.StringVar(&g.sel.Device, "device", "", "the monitor at this hidapi path, such as /dev/hidraw3, or I2C bus, such as /dev/i2c-4")
+	fs.StringVar(&g.via, "via", viaAuto, "how to reach monitors: usb (control devices), i2c (video outputs' DDC buses), or auto (USB where this computer has a monitor's control device, I2C otherwise)")
 	fs.StringVar(&g.model, "model", "", "use this model's property notes instead of asking the monitor, such as M34WQ")
 	fs.BoolVar(&g.force, "force", false, "write even if a property is hazardous, out of range, or its preconditions aren't met")
 	fs.BoolVar(&g.noVerify, "no-verify", false, "don't read a value back after writing it")
@@ -135,7 +138,7 @@ func (s *session) close() {
 }
 
 func open(g globals, many bool) (*session, error) {
-	devs, err := listDevices(g.sel.needsNames())
+	devs, err := listDevices(g.sel.needsNames(), g.via)
 	if err != nil {
 		return nil, err
 	}
@@ -175,8 +178,10 @@ func (s *session) model(m *monitor) string {
 	return name
 }
 
-// resolve finds a property by name, or makes one for a code given as a number.
-func resolve(props []Property, arg string) (Property, error) {
+// resolve finds a property by name, or for a code given as a number, the
+// property with that code that can be read, if read is true, or written, or a
+// raw one.
+func resolve(props []Property, arg string, read bool) (Property, error) {
 	if p, ok := lookup(props, arg); ok {
 		return p, nil
 	}
@@ -187,7 +192,7 @@ func resolve(props []Property, arg string) (Property, error) {
 	if n == gigabytePrefix {
 		return Property{}, errBarePrefix
 	}
-	return rawProperty(props, uint16(n)), nil
+	return rawProperty(props, uint16(n), read), nil
 }
 
 func run(g globals, cmd string, args []string) error {
@@ -239,7 +244,7 @@ func run(g globals, cmd string, args []string) error {
 }
 
 func cmdList(g globals) error {
-	devs, err := listDevices(true)
+	devs, err := listDevices(true, g.via)
 	if err != nil {
 		return err
 	}
@@ -318,7 +323,7 @@ func cmdGet(g globals, arg string) error {
 	}
 	defer s.close()
 	m := s.mons[0]
-	p, err := resolve(s.props(m), arg)
+	p, err := resolve(s.props(m), arg, true)
 	if err != nil {
 		return err
 	}
@@ -358,7 +363,7 @@ func cmdShow(g globals, args []string) error {
 		}
 	}
 	for _, a := range args {
-		p, err := resolve(props, a)
+		p, err := resolve(props, a, true)
 		if err != nil {
 			return err
 		}
@@ -401,7 +406,7 @@ func printShow(name, val string, err error) {
 func cmdSet(g globals, arg, val string) error {
 	if g.dryRun {
 		props := propsFor(g.model)
-		p, err := resolve(props, arg)
+		p, err := resolve(props, arg, false)
 		if err != nil {
 			return err
 		}
@@ -410,7 +415,7 @@ func cmdSet(g globals, arg, val string) error {
 			return err
 		}
 		payload := setVCPPayload(p.Code, encodeValue(p, v))
-		fmt.Printf("DDC/CI message: % x\nReport:\n%s", payload, hex.Dump(bridgeReport(false, len(payload), payload)[1:]))
+		fmt.Printf("DDC/CI message: % x\nOver I2C: % x\nReport:\n%s", payload, i2cMessage(payload), hex.Dump(bridgeReport(false, len(payload), payload)[1:]))
 		return nil
 	}
 	s, err := open(g, true)
@@ -421,7 +426,7 @@ func cmdSet(g globals, arg, val string) error {
 	var errs []error
 	for _, m := range s.mons {
 		props := s.props(m)
-		p, err := resolve(props, arg)
+		p, err := resolve(props, arg, false)
 		if err != nil {
 			return err
 		}
@@ -448,7 +453,7 @@ func cmdToggle(g globals, args []string) error {
 	var errs []error
 	for _, m := range s.mons {
 		props := s.props(m)
-		p, err := resolve(props, args[0])
+		p, err := resolve(props, args[0], false)
 		if err != nil {
 			return err
 		}

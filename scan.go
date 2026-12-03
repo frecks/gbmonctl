@@ -143,7 +143,7 @@ func diffScans(a, b map[string]reading, props []Property) []string {
 		}
 		name := ""
 		if n, err := strconv.ParseUint(k, 16, 16); err == nil {
-			if p := rawProperty(props, uint16(n)); !strings.HasPrefix(p.Name, "0x") {
+			if p := rawProperty(props, uint16(n), true); !strings.HasPrefix(p.Name, "0x") {
 				name = " " + p.Name
 			}
 		}

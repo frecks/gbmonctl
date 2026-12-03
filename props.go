@@ -14,6 +14,7 @@ import (
 	"fmt"
 	"sort"
 	"strings"
+	"time"
 )
 
 // Access says how a property can be used.
@@ -77,6 +78,7 @@ type Property struct {
 	Values  []string // labels for 0, 1, 2 ...; "" for a value without a label
 	Scale   int      // the monitor reports (the written value + Offset) times Scale
 	Offset  int
+	Settle  time.Duration // after a write, the monitor doesn't answer for up to this long
 	Needs   []Need
 	Hazard  string // why a write needs -force; empty if it doesn't
 	Source  string
@@ -191,14 +193,14 @@ var baseProps = []Property{
 	{Name: "hdr", Code: 0xe053, Group: "Picture", Access: RO, Desc: "HDR state", Source: "megabyte"},
 
 	// Display
-	{Name: "input", Code: 0xe02d, Group: "Display", Access: RW, Values: inputs,
-		Desc: "The video input. Unlike input-source, it can be read", Source: "megabyte"},
+	{Name: "input", Code: 0xe02d, Group: "Display", Access: RW, Values: inputs, Settle: 8 * time.Second,
+		Desc: "The video input in the main picture. Unlike input-source, it can be read", Source: "megabyte"},
 	{Name: "input-source", Code: 0x60, Group: "Display", Access: Command, Max: 0xff,
 		Desc: "Standard input select: 0x0f DisplayPort, 0x11 HDMI 1, 0x12 HDMI 2, 0x1b Type-C. USB follows the KVM Wizard pairing. Doesn't read back reliably", Source: "MCCS"},
 
 	// PIP/PBP
-	{Name: "pip-mode", Code: 0xe00e, Group: "PIP/PBP", Access: RW, Values: []string{"off", "pip", "pbp"}, Source: "megabyte"},
-	{Name: "pip-source", Code: 0xe00f, Group: "PIP/PBP", Access: RW, Needs: []Need{pipOn},
+	{Name: "pip-mode", Code: 0xe00e, Group: "PIP/PBP", Access: RW, Values: []string{"off", "pip", "pbp"}, Settle: 8 * time.Second, Source: "megabyte"},
+	{Name: "pip-source", Code: 0xe00f, Group: "PIP/PBP", Access: RW, Values: inputs, Needs: []Need{pipOn},
 		Desc: "The input in the PIP window or the right PbP half", Source: "megabyte"},
 	{Name: "pip-size", Code: 0xe014, Group: "PIP/PBP", Access: RW, Needs: []Need{pipOnly}, Source: "megabyte"},
 	{Name: "pip-location", Code: 0xe015, Group: "PIP/PBP", Access: RW, Needs: []Need{pipOnly}, Source: "megabyte"},
@@ -302,12 +304,13 @@ var modelNotes = map[string]map[string]modelNote{
 		"colour-vibrance":    {Status: Answers},
 		"low-blue-light":     {Status: Answers},
 		"hdr":                {Status: Answers, Note: "maximum 4"},
-		"input":              {Status: Answers, Note: "read dp while showing DisplayPort"},
+		"input":              {Status: Answers, Note: "follows the main picture: it changed from dp to hdmi1 when display-switch swapped the pictures. Writing it wasn't tested"},
 		"input-source":       {Status: Tested, Note: "0x0f and 0x11 tested; reads 0 whatever the input"},
-		"pip-mode":           {Status: Tested},
-		"pip-source":         {Status: Answers, Max: 2, Values: []string{}, Note: "maximum 2, so the numbering differs from megabyte's four inputs"},
-		"pip-size":           {Status: Answers, Note: "0 to 2"},
-		"pip-location":       {Status: Answers, Note: "0 to 3"},
+		"pip-mode":           {Status: Tested, Note: "the output reconnects, and the monitor doesn't answer for a few seconds"},
+		"pip-source":         {Status: Answers, Note: "reports a maximum of 2, but uses megabyte's numbering: it read dp (2) when display-switch put DisplayPort in the second picture. Writing it wasn't tested"},
+		"pip-size":           {Status: Tested, Note: "0 to 2"},
+		"pip-location":       {Status: Tested, Note: "0 to 3"},
+		"display-switch":     {Status: Tested, Note: "swapped DisplayPort and HDMI 1 in PbP; input and pip-source follow"},
 		"audio-source":       {Status: Answers},
 		"osd-transparency":   {Status: Tested, Note: "0 to 5"},
 		"osd-time":           {Status: Tested},

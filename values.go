@@ -168,10 +168,12 @@ func setProperty(m *monitor, props []Property, p Property, v int, o setOptions) 
 		return nil
 	}
 	// The monitor doesn't acknowledge writes, and sometimes drops one, so read
-	// the value back and write it once more if it didn't take.
+	// the value back and write it once more if it didn't take. Some writes,
+	// such as the PIP mode, make the monitor resync, and it doesn't answer
+	// until it's done.
 	for attempt := 0; ; attempt++ {
 		time.Sleep(300 * time.Millisecond)
-		cur, _, err := readValue(m, p)
+		cur, err := readSettled(m, p)
 		if err != nil {
 			return fmt.Errorf("%s: written, but it couldn't be read back: %w", p.Name, err)
 		}
@@ -184,6 +186,18 @@ func setProperty(m *monitor, props []Property, p Property, v int, o setOptions) 
 		if err := m.writeVCP(p.Code, encodeValue(p, v)); err != nil {
 			return err
 		}
+	}
+}
+
+// readSettled reads a value, retrying for up to the property's Settle time.
+func readSettled(m *monitor, p Property) (int, error) {
+	deadline := time.Now().Add(p.Settle)
+	for {
+		cur, _, err := readValue(m, p)
+		if err == nil || time.Now().After(deadline) {
+			return cur, err
+		}
+		time.Sleep(time.Second)
 	}
 }
 

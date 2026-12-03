@@ -114,7 +114,7 @@ var baseProps = []Property{
 	{Name: "kvm-switch", Code: 0xe069, Group: "KVM", Access: Command, Min: 1, Max: 1, Values: []string{"", "switch"},
 		Desc: "Writing 1 presses the KVM button: the monitor switches to the input that the KVM Wizard pairs with the other upstream, and USB follows. 0 does nothing. If that input has no signal, the monitor goes back by itself", Source: "gbmonctl"},
 	{Name: "kvm-upstream", Code: 0xe069, Group: "KVM", Access: RO, Values: []string{"usb-b", "type-c"},
-		Desc: "The upstream that has USB. Same code as kvm-switch", Source: "M34WQ"},
+		Desc: "The upstream that the monitor's KVM gives USB to. It can disagree with the cable that has USB after a KVM Wizard change, until the next switch. Same code as kvm-switch", Source: "M34WQ"},
 	{Name: "kvm-usb-b-input", Code: 0xe06b, Group: "KVM", Access: RW, Values: inputs,
 		Desc: "KVM Wizard: the video input paired with the USB-B upstream", Source: "megabyte"},
 	{Name: "kvm-type-c-input", Code: 0xe06c, Group: "KVM", Access: RW, Values: inputs,
@@ -276,8 +276,8 @@ type modelNote struct {
 // e0 5e. An M34WQ was scanned on 2026-12-02: 68 sub-addresses of e0 answer.
 var modelNotes = map[string]map[string]modelNote{
 	"M34WQ": {
-		"kvm-switch":         {Status: Tested, Note: "1 switched from either upstream, and USB reconnected on the other cable within 2 s. 0 did nothing from either. With both upstreams paired with one input, 1 did nothing. With no signal on the new input, it went back after about 7 s, and ignored writes meanwhile"},
-		"kvm-upstream":       {Status: Tested, Note: "read 0 on USB-B and 1 on Type-C, every time"},
+		"kvm-switch":         {Status: Tested, Note: "with live pictures on both paired inputs, 1 switched the picture and USB both ways, four times, with USB on the other cable within 2 s, and 0 did nothing. With both upstreams paired with one input, 1 did nothing. With no signal on the new input, the monitor went back after about 8 s"},
+		"kvm-upstream":       {Status: Tested, Note: "matched the cable in every steady state, and can lag an input switch by a second. With no signal on one input, after KVM Wizard changes, it read Type-C for over a minute while USB stayed on USB-B"},
 		"kvm-usb-b-input":    {Status: Tested, Note: "written dp and back to hdmi1"},
 		"kvm-type-c-input":   {Status: Answers, Note: "matched the KVM Wizard setting"},
 		"timer":              {Status: Answers},
@@ -308,7 +308,7 @@ var modelNotes = map[string]map[string]modelNote{
 		"low-blue-light":     {Status: Answers},
 		"hdr":                {Status: Answers, Note: "maximum 4"},
 		"input":              {Status: Tested, Note: "writing hdmi1 and dp switched the input, and USB followed the KVM Wizard pairing. It follows input-source switches and display-switch swaps"},
-		"input-source":       {Status: Tested, Note: "0x0f and 0x11 tested; reads 0 whatever the input"},
+		"input-source":       {Status: Tested, Note: "0x0f and 0x11 switch the input, and USB follows the KVM Wizard pairing within 4 s. Reads 0x0f whatever the input; read input instead"},
 		"pip-mode":           {Status: Tested, Note: "the output reconnects, and the monitor doesn't answer for a few seconds"},
 		"pip-source":         {Status: Answers, Note: "reports a maximum of 2, but uses megabyte's numbering: it read dp (2) when display-switch put DisplayPort in the second picture. Writing it wasn't tested"},
 		"pip-size":           {Status: Tested, Note: "0 to 2"},

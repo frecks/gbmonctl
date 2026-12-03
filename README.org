@@ -80,6 +80,7 @@ gbmonctl set pip-mode pbp            # picture-by-picture
 gbmonctl toggle pip-mode off pbp     # for a keyboard shortcut
 gbmonctl set kvm-switch switch       # press the KVM button
 gbmonctl get kvm-upstream            # 0 USB-B, 1 Type-C
+gbmonctl get input                   # the input in the main picture
 gbmonctl set colour-mode user && gbmonctl set rgb-blue 35
 gbmonctl get brightness              # 90
 gbmonctl set 0xe02f 2                # a code by number
@@ -123,7 +124,8 @@ by path. With more than one monitor connected, a command needs one of these.
   with the other USB upstream, and USB follows. Unless both upstream cables go
   to the same computer, the computer loses the device, and only the monitor's
   button or menu brings it back. If the new input has no signal, the monitor
-  goes back after about 7 seconds.
+  goes back after about 8 seconds. ~input-source~ reads 0x0f whatever the
+  input; read ~input~ instead.
 
 * Finding more settings
 

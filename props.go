@@ -103,12 +103,14 @@ var pipOnly = Need{Prop: "pip-mode", Values: []int{1}, Why: "only in PIP mode"}
 //
 // Codes on M34WQ with no known meaning yet. The scan finds them; learn can
 // help to name them: e0 68, 6a, 6e, 70, 71, 72, and 73 to 7e, which alternate
-// 100 and 50 and look like six-axis colour hue and saturation.
+// 100 and 50 and look like six-axis colour hue and saturation. e0 68 may be a
+// bit mask of connected cables: it read 13 with both USB upstreams connected,
+// and 5 after the Type-C cable was unplugged.
 
 var baseProps = []Property{
 	// KVM
 	{Name: "kvm-switch", Code: 0xe069, Group: "KVM", Access: Command, Values: []string{"usb-b", "type-c"},
-		Desc: "Gives the monitor's USB hub to the USB-B or the Type-C upstream. The video input stays. Always reads 0", Source: "gbmonctl"},
+		Desc: "Gives the monitor's USB hub to the USB-B or the Type-C upstream. The video input stays", Source: "gbmonctl"},
 	{Name: "kvm-usb-b-input", Code: 0xe06b, Group: "KVM", Access: RW, Values: inputs,
 		Desc: "KVM Wizard: the video input paired with the USB-B upstream", Source: "megabyte"},
 	{Name: "kvm-type-c-input", Code: 0xe06c, Group: "KVM", Access: RW, Values: inputs,
@@ -270,7 +272,7 @@ type modelNote struct {
 // e0 5e. An M34WQ was scanned on 2026-12-02: 68 sub-addresses of e0 answer.
 var modelNotes = map[string]map[string]modelNote{
 	"M34WQ": {
-		"kvm-switch":         {Status: Tested, Note: "0 and 1 each tested from both upstreams; the hub reconnects on the other cable within a second"},
+		"kvm-switch": {Status: Tested, Note: "0 and 1 each tested from both upstreams; the hub reconnects on the other cable within a second. It may report the current upstream: one monitor read 0 on USB-B, another 1 on Type-C"},
 		"kvm-usb-b-input":    {Status: Answers, Note: "matched the KVM Wizard setting"},
 		"kvm-type-c-input":   {Status: Answers, Note: "matched the KVM Wizard setting"},
 		"timer":              {Status: Answers},

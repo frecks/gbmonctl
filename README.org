@@ -132,7 +132,10 @@ commands, can't be found this way.
 
 On the M34WQ, these answer but have no name yet: ~e0 68~, ~6a~, ~6e~, ~70~,
 ~71~, ~72~, and ~73~ to ~7e~, which alternate 100 and 50 and look like six-axis
-colour hue and saturation. ~e0 40~ to ~48~, the Dashboard's items according to
+colour hue and saturation. ~e0 68~ may be a bit mask of connected cables: it
+read 13 with both USB upstreams connected, and 5 after the Type-C cable was
+unplugged. ~kvm-switch~ may report the current upstream: one monitor read 0 on
+USB-B, and another 1 on Type-C. ~e0 40~ to ~48~, the Dashboard's items according to
 megabyte, read a different power of 2 each.
 
 * Protocol

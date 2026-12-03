@@ -375,6 +375,10 @@ func cmdShow(g globals, args []string) error {
 			printShow(p.Name, "", err)
 			continue
 		}
+		if p.NoMax {
+			printShow(p.Name, formatValue(p, int(c)), nil)
+			continue
+		}
 		printShow(p.Name, fmt.Sprintf("%-20s max %s", formatValue(p, int(c)), formatValue(p, int(mx))), nil)
 	}
 	return nil

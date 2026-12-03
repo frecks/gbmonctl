@@ -71,6 +71,10 @@ func formatValue(p Property, v int) string {
 		return fmt.Sprintf("%d:%02d", v>>8, v&0xff)
 	case Hex:
 		return fmt.Sprintf("%#x", v)
+	case Hundredths:
+		return fmt.Sprintf("%d.%02d", v/100, v%100)
+	case Version:
+		return fmt.Sprintf("%d.%d", v>>8, v&0xff)
 	}
 	if p.Scale > 0 {
 		return fmt.Sprintf("%d (%d s)", v/p.Scale-p.Offset, v)

@@ -198,6 +198,33 @@ func TestDiffScans(t *testing.T) {
 	}
 }
 
+func TestInformationFormats(t *testing.T) {
+	props := propsFor("M34WQ")
+	cases := map[string]struct {
+		v    int
+		want string
+	}{
+		"mccs-version":       {514, "2.2"},
+		"firmware-level":     {1, "0.1"},
+		"vertical-frequency": {10050, "100.50"},
+		"display-scaling":    {5, "max-vertical-stretched (5)"},
+		"controller":         {9, "realtek (9)"},
+		"subpixel-layout":    {1, "rgb-vertical (1)"},
+		"display-technology": {3, "lcd (3)"},
+		"new-control-value":  {2, "saved (2)"},
+	}
+	for name, c := range cases {
+		p, ok := lookup(props, name)
+		if !ok || p.Access != RO {
+			t.Errorf("%s: missing or not read-only", name)
+			continue
+		}
+		if got := formatValue(p, c.v); got != c.want {
+			t.Errorf("%s: formatValue(%d) = %q, want %q", name, c.v, got, c.want)
+		}
+	}
+}
+
 func TestBarePrefix(t *testing.T) {
 	if _, err := resolve(propsFor("M34WQ"), "0xe0"); !errors.Is(err, errBarePrefix) {
 		t.Errorf("resolve(0xe0) = %v, want errBarePrefix", err)

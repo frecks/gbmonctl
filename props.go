@@ -35,12 +35,14 @@ func (a Access) String() string {
 type Format int
 
 const (
-	Number Format = iota
-	Pair          // two bytes, written "hi,lo"
-	Time          // two bytes, minutes and seconds, written "mm:ss"
-	Hex           // a number best read in hexadecimal, such as a firmware version
-	Text          // a string, read only
-	Dash          // a signed number sent as 4 bytes, for the Dashboard
+	Number     Format = iota
+	Pair              // two bytes, written "hi,lo"
+	Time              // two bytes, minutes and seconds, written "mm:ss"
+	Hex               // a number best read in hexadecimal, such as a firmware version
+	Text              // a string, read only
+	Dash              // a signed number sent as 4 bytes, for the Dashboard
+	Hundredths        // a number in hundredths, shown as 100.50
+	Version           // two bytes, major and minor, shown as 2.2
 )
 
 // Status says how much is known about a property on one model.
@@ -82,6 +84,9 @@ type Property struct {
 	Needs   []Need
 	Hazard  string // why a write needs -force; empty if it doesn't
 	Source  string
+	// NoMax says that the maximum the monitor reports means nothing, so show
+	// leaves it out.
+	NoMax bool
 	// Status and Note come from modelNotes for the detected model.
 	Status Status
 	Note   string
@@ -253,6 +258,33 @@ var baseProps = []Property{
 	// Information
 	{Name: "model", Code: 0xe05e, Group: "Information", Access: RO, Format: Text, Source: "megabyte"},
 	{Name: "firmware", Code: 0xe038, Group: "Information", Access: RO, Format: Hex, Source: "megabyte"},
+
+	// Information (MCCS): standard codes that report on the monitor.
+	{Name: "new-control-value", Code: 0x02, Group: "Information (MCCS)", Access: RO, NoMax: true, Values: []string{"", "none", "saved"},
+		Desc: "Whether a setting was changed on the monitor since a computer cleared the flag", Source: "MCCS"},
+	{Name: "colour-temp-step", Code: 0x0b, Group: "Information (MCCS)", Access: RO, NoMax: true,
+		Desc: "The step of the colour temperature setting, 0x0c, in kelvins", Source: "MCCS"},
+	{Name: "active-control", Code: 0x52, Group: "Information (MCCS)", Access: RO, NoMax: true, Format: Hex,
+		Desc: "The code of the last setting changed on the monitor, or 0", Source: "MCCS"},
+	{Name: "display-scaling", Code: 0x86, Group: "Information (MCCS)", Access: RO, NoMax: true,
+		Values: []string{"", "none", "max", "max-vertical", "max-horizontal", "max-vertical-stretched", "max-horizontal-stretched", "linear-horizontal", "linear", "squeeze", "non-linear"},
+		Desc:   "How the picture is scaled to the panel", Source: "MCCS"},
+	{Name: "horizontal-frequency", Code: 0xac, Group: "Information (MCCS)", Access: RO,
+		Desc: "The line rate of the input signal. MCCS packs it into three bytes", Source: "MCCS"},
+	{Name: "vertical-frequency", Code: 0xae, Group: "Information (MCCS)", Access: RO, NoMax: true, Format: Hundredths,
+		Desc: "The refresh rate of the input signal, in Hz", Source: "MCCS"},
+	{Name: "subpixel-layout", Code: 0xb2, Group: "Information (MCCS)", Access: RO, NoMax: true,
+		Values: []string{"undefined", "rgb-vertical", "rgb-horizontal", "bgr-vertical", "bgr-horizontal", "quad-red-top-left", "quad-red-bottom-left", "delta", "mosaic"},
+		Source: "MCCS"},
+	{Name: "display-technology", Code: 0xb6, Group: "Information (MCCS)", Access: RO, NoMax: true,
+		Values: []string{"", "crt-shadow-mask", "crt-aperture-grill", "lcd", "lcos", "plasma", "oled", "el", "mems"},
+		Source: "MCCS"},
+	{Name: "controller", Code: 0xc8, Group: "Information (MCCS)", Access: RO, NoMax: true,
+		Values: []string{"", "", "", "", "", "", "", "", "", "realtek"},
+		Desc:   "The maker of the display controller, by its MCCS number", Source: "MCCS"},
+	{Name: "firmware-level", Code: 0xc9, Group: "Information (MCCS)", Access: RO, NoMax: true, Format: Version, Source: "MCCS"},
+	{Name: "mccs-version", Code: 0xdf, Group: "Information (MCCS)", Access: RO, NoMax: true, Format: Version,
+		Desc: "The version of the MCCS standard the monitor follows", Source: "MCCS"},
 }
 
 // quickSwitch is the order of the functions in the Quick Switch menu.
@@ -276,62 +308,73 @@ type modelNote struct {
 // e0 5e. An M34WQ was scanned on 2026-12-02: 68 sub-addresses of e0 answer.
 var modelNotes = map[string]map[string]modelNote{
 	"M34WQ": {
-		"kvm-switch":         {Status: Tested, Note: "with live pictures on both paired inputs, 1 switched the picture and USB both ways, four times, with USB on the other cable within 2 s, and 0 did nothing. With both upstreams paired with one input, 1 did nothing. With no signal on the new input, the monitor went back after about 8 s"},
-		"kvm-upstream":       {Status: Tested, Note: "matched the cable in every steady state, and can lag an input switch by a second. With no signal on one input, after KVM Wizard changes, it read Type-C for over a minute while USB stayed on USB-B"},
-		"kvm-usb-b-input":    {Status: Tested, Note: "written dp and back to hdmi1"},
-		"kvm-type-c-input":   {Status: Answers, Note: "matched the KVM Wizard setting"},
-		"timer":              {Status: Answers},
-		"timer-pause":        {Status: Answers},
-		"timer-value":        {Status: Answers, Note: "reports a maximum of 9960, perhaps minutes*100+seconds"},
-		"counter":            {Status: Answers},
-		"counter-value":      {Status: Answers, Note: "maximum 100"},
-		"refresh":            {Status: Tested},
-		"timer-location":     {Status: Answers, NoReadBack: true, Note: "always reads 0,1 with a maximum of 0,18, even after writes and with the overlay on; whether writes move it isn't known"},
-		"crosshair":          {Status: Answers},
-		"dashboard":          {Status: Answers},
-		"dashboard-location": {Status: Answers},
-		"aim-stabilizer":     {Status: Answers},
-		"black-equalizer":    {Status: Answers, Note: "matches the menu"},
-		"super-resolution":   {Status: Answers, Note: "0 to 4"},
-		"overdrive":          {Status: Answers, Note: "0 to 4"},
-		"freesync":           {Status: Answers},
-		"picture-mode":       {Status: Answers, Note: "0 to 9; the menu has Standard, FPS, RTS/RPG, Movie, Reader, sRGB, and Custom 1 to 3"},
-		"brightness":         {Status: Answers},
-		"contrast":           {Status: Answers},
-		"sharpness":          {Status: Answers},
-		"gamma":              {Status: Answers, Note: "matches the menu"},
-		"colour-mode":        {Status: Answers, Max: 4, Values: []string{"cool", "normal", "warm", "user", ""}, Note: "has a fifth value, 4, not yet named"},
-		"rgb-red":            {Status: Answers},
-		"rgb-green":          {Status: Answers},
-		"rgb-blue":           {Status: Answers},
-		"colour-vibrance":    {Status: Answers},
-		"low-blue-light":     {Status: Answers},
-		"hdr":                {Status: Answers, Note: "maximum 4"},
-		"input":              {Status: Tested, Note: "writing hdmi1 and dp switched the input, and USB followed the KVM Wizard pairing. It follows input-source switches and display-switch swaps"},
-		"input-source":       {Status: Tested, Note: "0x0f and 0x11 switch the input, and USB follows the KVM Wizard pairing within 4 s. Reads 0x0f whatever the input; read input instead"},
-		"pip-mode":           {Status: Tested, Note: "the output reconnects, and the monitor doesn't answer for a few seconds"},
-		"pip-source":         {Status: Answers, Note: "reports a maximum of 2, but uses megabyte's numbering: it read dp (2) when display-switch put DisplayPort in the second picture. Writing it wasn't tested"},
-		"pip-size":           {Status: Tested, Note: "0 to 2"},
-		"pip-location":       {Status: Tested, Note: "0 to 3"},
-		"display-switch":     {Status: Tested, Note: "swapped DisplayPort and HDMI 1 in PbP; input and pip-source follow"},
-		"audio-source":       {Status: Answers},
-		"osd-transparency":   {Status: Tested, Note: "0 to 5"},
-		"osd-time":           {Status: Tested},
-		"led":                {Status: Tested},
-		"volume":             {Status: Answers},
-		"osd-language":       {Status: Answers},
-		"osd-lock":           {Status: Answers, Note: "reads 1 of 2"},
-		"power-mode":         {Status: Answers},
-		"colour-preset":      {Status: Answers, Note: "read 0x6, 7500 K, while colour-mode was normal"},
-		"gain-red":           {Status: Answers, Note: "reads 120 to 128 with a maximum of 100, so the range is unclear"},
-		"gain-green":         {Status: Answers, Note: "reads 120 to 128 with a maximum of 100, so the range is unclear"},
-		"gain-blue":          {Status: Answers, Note: "reads 120 to 128 with a maximum of 100, so the range is unclear"},
-		"quick-switch-up":    {Status: Answers, Note: "matched the default, black-equalizer"},
-		"quick-switch-down":  {Status: Answers, Note: "matched the default, picture-mode"},
-		"quick-switch-right": {Status: Answers},
-		"quick-switch-left":  {Status: Answers, Note: "matched the default, volume"},
-		"model":              {Status: Tested},
-		"firmware":           {Status: Answers},
+		"kvm-switch":           {Status: Tested, Note: "with live pictures on both paired inputs, 1 switched the picture and USB both ways, four times, with USB on the other cable within 2 s, and 0 did nothing. With both upstreams paired with one input, 1 did nothing. With no signal on the new input, the monitor went back after about 8 s"},
+		"kvm-upstream":         {Status: Tested, Note: "matched the cable in every steady state, and can lag an input switch by a second. With no signal on one input, after KVM Wizard changes, it read Type-C for over a minute while USB stayed on USB-B"},
+		"kvm-usb-b-input":      {Status: Tested, Note: "written dp and back to hdmi1"},
+		"kvm-type-c-input":     {Status: Answers, Note: "matched the KVM Wizard setting"},
+		"timer":                {Status: Answers},
+		"timer-pause":          {Status: Answers},
+		"timer-value":          {Status: Answers, Note: "reports a maximum of 9960, perhaps minutes*100+seconds"},
+		"counter":              {Status: Answers},
+		"counter-value":        {Status: Answers, Note: "maximum 100"},
+		"refresh":              {Status: Tested},
+		"timer-location":       {Status: Answers, NoReadBack: true, Note: "always reads 0,1 with a maximum of 0,18, even after writes and with the overlay on; whether writes move it isn't known"},
+		"crosshair":            {Status: Answers},
+		"dashboard":            {Status: Answers},
+		"dashboard-location":   {Status: Answers},
+		"aim-stabilizer":       {Status: Answers},
+		"black-equalizer":      {Status: Answers, Note: "matches the menu"},
+		"super-resolution":     {Status: Answers, Note: "0 to 4"},
+		"overdrive":            {Status: Answers, Note: "0 to 4"},
+		"freesync":             {Status: Answers},
+		"picture-mode":         {Status: Answers, Note: "0 to 9; the menu has Standard, FPS, RTS/RPG, Movie, Reader, sRGB, and Custom 1 to 3"},
+		"brightness":           {Status: Answers},
+		"contrast":             {Status: Answers},
+		"sharpness":            {Status: Answers},
+		"gamma":                {Status: Answers, Note: "matches the menu"},
+		"colour-mode":          {Status: Answers, Max: 4, Values: []string{"cool", "normal", "warm", "user", ""}, Note: "has a fifth value, 4, not yet named"},
+		"rgb-red":              {Status: Answers},
+		"rgb-green":            {Status: Answers},
+		"rgb-blue":             {Status: Answers},
+		"colour-vibrance":      {Status: Answers},
+		"low-blue-light":       {Status: Answers},
+		"hdr":                  {Status: Answers, Note: "maximum 4"},
+		"input":                {Status: Tested, Note: "writing hdmi1 and dp switched the input, and USB followed the KVM Wizard pairing. It follows input-source switches and display-switch swaps"},
+		"input-source":         {Status: Tested, Note: "0x0f and 0x11 switch the input, and USB follows the KVM Wizard pairing within 4 s. Reads 0x0f whatever the input; read input instead"},
+		"pip-mode":             {Status: Tested, Note: "the output reconnects, and the monitor doesn't answer for a few seconds"},
+		"pip-source":           {Status: Answers, Note: "reports a maximum of 2, but uses megabyte's numbering: it read dp (2) when display-switch put DisplayPort in the second picture. Writing it wasn't tested"},
+		"pip-size":             {Status: Tested, Note: "0 to 2"},
+		"pip-location":         {Status: Tested, Note: "0 to 3"},
+		"display-switch":       {Status: Tested, Note: "swapped DisplayPort and HDMI 1 in PbP; input and pip-source follow"},
+		"audio-source":         {Status: Answers},
+		"osd-transparency":     {Status: Tested, Note: "0 to 5"},
+		"osd-time":             {Status: Tested},
+		"led":                  {Status: Tested},
+		"volume":               {Status: Answers},
+		"osd-language":         {Status: Answers},
+		"osd-lock":             {Status: Answers, Note: "reads 1 of 2"},
+		"power-mode":           {Status: Answers},
+		"colour-preset":        {Status: Answers, Note: "read 0x6, 7500 K, while colour-mode was normal"},
+		"gain-red":             {Status: Answers, Note: "reads 120 to 128 with a maximum of 100, so the range is unclear"},
+		"gain-green":           {Status: Answers, Note: "reads 120 to 128 with a maximum of 100, so the range is unclear"},
+		"gain-blue":            {Status: Answers, Note: "reads 120 to 128 with a maximum of 100, so the range is unclear"},
+		"quick-switch-up":      {Status: Answers, Note: "matched the default, black-equalizer"},
+		"quick-switch-down":    {Status: Answers, Note: "matched the default, picture-mode"},
+		"quick-switch-right":   {Status: Answers},
+		"quick-switch-left":    {Status: Answers, Note: "matched the default, volume"},
+		"model":                {Status: Tested},
+		"new-control-value":    {Status: Tested, Note: "read 1 and 2, as ddcutil does over DisplayPort"},
+		"colour-temp-step":     {Status: Tested, Note: "100 K, as ddcutil reads it"},
+		"active-control":       {Status: Answers, Note: "read 0 in a scan and 0x64 later through USB, and 2 over DisplayPort; what it reports on the M34WQ isn't clear"},
+		"display-scaling":      {Status: Tested, Note: "two monitors read max (2) and max-vertical-stretched (5); ddcutil agrees. The maximum reads 0"},
+		"horizontal-frequency": {Status: Answers, Note: "reads 2 with a maximum of 34464, at a 151 kHz line rate. As one 24-bit number, 2<<16|34464, that's 165.5 kHz, so how to read it isn't known; ddcutil shows 2 Hz"},
+		"vertical-frequency":   {Status: Tested, Note: "read 100.50 in a 99.98 Hz mode, as ddcutil does"},
+		"subpixel-layout":      {Status: Tested, Note: "rgb-vertical"},
+		"display-technology":   {Status: Tested, Note: "lcd"},
+		"controller":           {Status: Tested, Note: "realtek, as ddcutil reads it"},
+		"firmware-level":       {Status: Tested, Note: "0.1, as ddcutil reads it"},
+		"mccs-version":         {Status: Tested, Note: "2.2, as in the capabilities string over DisplayPort"},
+		"firmware":             {Status: Answers},
 	},
 }
 

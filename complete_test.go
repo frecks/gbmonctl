@@ -2,8 +2,6 @@ package main
 
 import (
 	"flag"
-	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -38,7 +36,9 @@ func has(list []string, want ...string) bool {
 }
 
 func TestComplete(t *testing.T) {
-	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	saved := listConnectors
+	defer func() { listConnectors = saved }()
+	listConnectors = func() []connector { return nil }
 	cases := []struct {
 		words []string
 		want  []string
@@ -76,14 +76,13 @@ func TestComplete(t *testing.T) {
 }
 
 func TestCompleteMonitorNames(t *testing.T) {
-	dir := t.TempDir()
-	t.Setenv("XDG_CONFIG_HOME", dir)
-	writeFile(t, dir+"/gbmonctl/monitors", "left 1-7\nright 1-2 1-3\n")
-	if got := completions("-monitor", ""); !has(got, "left", "right", "all") || len(got) != 3 {
-		t.Errorf("monitor names: got %q", got)
+	saved := listConnectors
+	defer func() { listConnectors = saved }()
+	listConnectors = func() []connector {
+		return []connector{{Name: "DP-1", Serial: "0x1234", Model: "M34WQ"}, {Name: "HDMI-A-1", Serial: "0x5678", Model: "M28U"}}
 	}
-	if got := completions("-port", ""); !has(got, "1-2", "1-3", "1-7") {
-		t.Errorf("ports: got %q", got)
+	if got := completions("-monitor", ""); !has(got, "DP-1", "HDMI-A-1", "all") || len(got) != 3 {
+		t.Errorf("monitor names: got %q", got)
 	}
 }
 
@@ -96,15 +95,5 @@ func TestCompletionScripts(t *testing.T) {
 	}
 	if err := cmdCompletion(&strings.Builder{}, "zsh"); err == nil {
 		t.Error("zsh should be refused")
-	}
-}
-
-func writeFile(t *testing.T, path, text string) {
-	t.Helper()
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(path, []byte(text), 0o644); err != nil {
-		t.Fatal(err)
 	}
 }

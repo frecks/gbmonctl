@@ -3,22 +3,12 @@ package main
 // Finding and choosing monitors.
 //
 // Every monitor's control device has the same USB ID (0bda:1100), and none
-// reports a serial number, so the only thing that tells two monitors apart is
-// where they're plugged in. On Linux, gbmonctl reads the USB port of the
-// monitor's hub from sysfs, such as 1-7, and a config file can give each port
-// a name, such as the output's name in the compositor:
-//
-//	# ~/.config/gbmonctl/monitors: NAME PORT [PORT...]
-//	DP-1  1-7 1-2
-//	DP-2  1-4
-//
-// A monitor with a KVM switch has two USB upstreams, and its hub appears on
-// whichever one the KVM gives USB to, so list both ports.
+// reports a serial number. On Linux, gbmonctl reads the USB port of the
+// monitor's hub from sysfs, such as 1-7, and names the monitor after the video
+// output it's on, such as DP-1, as described in identify.go.
 
 import (
-	"bufio"
 	"fmt"
-	"os"
 	"path/filepath"
 	"regexp"
 	"sort"
@@ -32,7 +22,12 @@ type deviceInfo struct {
 	Index int    // position in the sorted list, for -mon
 	Path  string // hidapi path, such as /dev/hidraw3
 	Port  string // USB port of the monitor's hub, such as 1-7; empty if unknown
-	Name  string // from the config file; empty if none
+	Name  string // the video output the monitor is on, such as DP-1; empty if unknown
+	// Serial is the monitor's EDID serial number, such as 0x1a7f.
+	Serial string
+	// Unsure lists the outputs an unnamed monitor could be on, when the
+	// settings that gbmonctl compares don't tell them apart.
+	Unsure []string
 }
 
 func (d deviceInfo) String() string {
@@ -40,8 +35,11 @@ func (d deviceInfo) String() string {
 	if d.Port != "" {
 		s += " port " + d.Port
 	}
-	if d.Name != "" {
-		s += " (" + d.Name + ")"
+	switch {
+	case d.Name != "":
+		s += " (" + d.Name + ", serial " + d.Serial + ")"
+	case len(d.Unsure) > 1:
+		s += " (" + strings.Join(d.Unsure, " or ") + ": their settings match)"
 	}
 	return s
 }
@@ -70,39 +68,9 @@ func hubPort(path string) string {
 	return port
 }
 
-// configPath is the monitors file: $XDG_CONFIG_HOME/gbmonctl/monitors.
-func configPath() string {
-	dir, err := os.UserConfigDir()
-	if err != nil {
-		return ""
-	}
-	return filepath.Join(dir, "gbmonctl", "monitors")
-}
-
-// readNames reads the monitors file into a map from USB port to name.
-func readNames(path string) map[string]string {
-	names := map[string]string{}
-	f, err := os.Open(path)
-	if err != nil {
-		return names
-	}
-	defer f.Close()
-	sc := bufio.NewScanner(f)
-	for sc.Scan() {
-		line := sc.Text()
-		if i := strings.IndexByte(line, '#'); i >= 0 {
-			line = line[:i]
-		}
-		fields := strings.Fields(line)
-		for _, port := range fields[min(1, len(fields)):] {
-			names[port] = fields[0]
-		}
-	}
-	return names
-}
-
-// listDevices returns every control device, sorted by path.
-func listDevices() ([]deviceInfo, error) {
+// listDevices returns every control device, sorted by path, and with names,
+// if name is true.
+func listDevices(name bool) ([]deviceInfo, error) {
 	if err := hid.Init(); err != nil {
 		return nil, err
 	}
@@ -115,10 +83,11 @@ func listDevices() ([]deviceInfo, error) {
 		return nil, err
 	}
 	sort.Slice(devs, func(i, j int) bool { return devs[i].Path < devs[j].Path })
-	names := readNames(configPath())
 	for i := range devs {
 		devs[i].Index = i
-		devs[i].Name = names[devs[i].Port]
+	}
+	if name {
+		identify(devs)
 	}
 	return devs, nil
 }
@@ -128,7 +97,33 @@ func listDevices() ([]deviceInfo, error) {
 type selector struct {
 	Device  string // a hidapi path
 	Port    string // a USB port
-	Monitor string // names from the config file, indexes, or "all", separated by commas
+	Monitor string // outputs, EDID serials, indexes, or "all", separated by commas
+}
+
+// needsNames reports whether choosing needs the monitors' names.
+func (s selector) needsNames() bool {
+	if s.Device != "" || s.Port != "" || s.Monitor == "" || s.Monitor == "all" {
+		return false
+	}
+	for _, want := range strings.Split(s.Monitor, ",") {
+		if _, err := strconv.Atoi(want); err != nil {
+			return true
+		}
+	}
+	return false
+}
+
+// is reports whether d is the monitor that want names: its index, its output,
+// or its EDID serial, such as 0x1a7f. A plain number is always an index.
+func (d deviceInfo) is(want string) bool {
+	if n, err := strconv.Atoi(want); err == nil {
+		return d.Index == n
+	}
+	if d.Name != "" && strings.EqualFold(d.Name, want) {
+		return true
+	}
+	hex := func(s string) string { return strings.TrimPrefix(strings.ToLower(s), "0x") }
+	return d.Serial != "" && hex(d.Serial) == hex(want)
 }
 
 func (s selector) choose(devs []deviceInfo) ([]deviceInfo, error) {
@@ -155,7 +150,7 @@ func (s selector) choose(devs []deviceInfo) ([]deviceInfo, error) {
 		for _, want := range strings.Split(s.Monitor, ",") {
 			found := false
 			for _, d := range devs {
-				if n, err := strconv.Atoi(want); (err == nil && d.Index == n) || d.Name == want {
+				if d.is(want) {
 					out = append(out, d)
 					found = true
 				}

@@ -59,7 +59,7 @@ func main() {
 	flag.Usage = func() {
 		fmt.Fprint(flag.CommandLine.Output(), usage)
 		flag.PrintDefaults()
-		fmt.Fprintf(flag.CommandLine.Output(), "%s\nNames for monitors go in %s, one per line: NAME PORT [PORT...]\n", legacyUsage, configPath())
+		fmt.Fprint(flag.CommandLine.Output(), legacyUsage)
 	}
 	if len(os.Args) > 1 && os.Args[1] == "__complete" {
 		complete(os.Stdout, flag.CommandLine, os.Args[2:])
@@ -103,7 +103,7 @@ type legacyArgs struct {
 }
 
 func defineFlags(fs *flag.FlagSet, g *globals, l *legacyArgs) {
-	fs.StringVar(&g.sel.Monitor, "monitor", "", "which monitors: names from the config file, indexes from list, or all, separated by commas")
+	fs.StringVar(&g.sel.Monitor, "monitor", "", "which monitors: video outputs such as DP-1, EDID serials, indexes from list, or all, separated by commas")
 	fs.StringVar(&g.sel.Monitor, "mon", "", "short for -monitor")
 	fs.StringVar(&g.sel.Port, "port", "", "the monitor whose hub is on this USB port, such as 1-7 (Linux)")
 	fs.StringVar(&g.sel.Device, "device", "", "the monitor at this hidapi path, such as /dev/hidraw3")
@@ -135,7 +135,7 @@ func (s *session) close() {
 }
 
 func open(g globals, many bool) (*session, error) {
-	devs, err := listDevices()
+	devs, err := listDevices(g.sel.needsNames())
 	if err != nil {
 		return nil, err
 	}
@@ -236,7 +236,7 @@ func run(g globals, cmd string, args []string) error {
 }
 
 func cmdList(g globals) error {
-	devs, err := listDevices()
+	devs, err := listDevices(true)
 	if err != nil {
 		return err
 	}

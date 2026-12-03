@@ -3,8 +3,6 @@ package main
 import (
 	"bytes"
 	"errors"
-	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -150,8 +148,8 @@ func TestTable(t *testing.T) {
 
 func TestSelector(t *testing.T) {
 	devs := []deviceInfo{
-		{Index: 0, Path: "/dev/hidraw0", Port: "1-7", Name: "DP-1"},
-		{Index: 1, Path: "/dev/hidraw5", Port: "1-4", Name: "DP-2"},
+		{Index: 0, Path: "/dev/hidraw0", Port: "1-7", Name: "DP-1", Serial: "0x1234"},
+		{Index: 1, Path: "/dev/hidraw5", Port: "1-4", Name: "DP-2", Serial: "0xabcd"},
 	}
 	cases := []struct {
 		sel  selector
@@ -161,6 +159,9 @@ func TestSelector(t *testing.T) {
 		{selector{Monitor: "0"}, []int{0}},
 		{selector{Monitor: "all"}, []int{0, 1}},
 		{selector{Monitor: "DP-1,DP-2"}, []int{0, 1}},
+		{selector{Monitor: "dp-2"}, []int{1}},
+		{selector{Monitor: "0xABCD"}, []int{1}},
+		{selector{Monitor: "0x1234"}, []int{0}},
 		{selector{Port: "1-7"}, []int{0}},
 		{selector{Device: "/dev/hidraw5"}, []int{1}},
 	}
@@ -184,17 +185,6 @@ func TestSelector(t *testing.T) {
 	}
 	if got, err := (selector{}).choose(devs[:1]); err != nil || len(got) != 1 {
 		t.Errorf("one monitor and no selection: %v, %v", got, err)
-	}
-}
-
-func TestReadNames(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "monitors")
-	os.WriteFile(path, []byte("# comment\nDP-1 1-7 1-2  # both upstreams\n\nDP-2 1-4\n"), 0o644)
-	names := readNames(path)
-	for port, want := range map[string]string{"1-7": "DP-1", "1-2": "DP-1", "1-4": "DP-2"} {
-		if names[port] != want {
-			t.Errorf("port %s = %q, want %q", port, names[port], want)
-		}
 	}
 }
 

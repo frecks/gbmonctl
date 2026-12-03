@@ -139,30 +139,16 @@ func complete(w io.Writer, fs *flag.FlagSet, words []string) {
 
 // flagValues writes the candidates for a flag's value.
 func flagValues(w io.Writer, name string) {
-	names := readNames(configPath()) // port -> monitor name
 	switch name {
 	case "monitor", "mon":
-		seen := map[string]bool{}
-		var ns []string
-		for _, n := range names {
-			if !seen[n] {
-				seen[n] = true
-				ns = append(ns, n)
-			}
-		}
-		sort.Strings(ns)
-		for _, n := range ns {
-			fmt.Fprintf(w, "%s\tmonitor named in %s\n", n, configPath())
+		for _, c := range listConnectors() {
+			fmt.Fprintf(w, "%s\t%s, serial %s\n", c.Name, c.Model, c.Serial)
 		}
 		fmt.Fprintln(w, "all\tevery connected monitor")
 	case "port":
-		var ports []string
-		for p := range names {
-			ports = append(ports, p)
-		}
-		sort.Strings(ports)
-		for _, p := range ports {
-			fmt.Fprintf(w, "%s\t%s\n", p, names[p])
+		devs, _ := listDevices(false)
+		for _, d := range devs {
+			fmt.Fprintf(w, "%s\t%s\n", d.Port, d.Path)
 		}
 	case "model":
 		var ms []string

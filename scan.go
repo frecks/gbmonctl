@@ -29,6 +29,20 @@ type scanFile struct {
 
 func codeKey(code uint16) string { return fmt.Sprintf("%04x", code) }
 
+// searchTries is how many times a search through every code tries each one.
+// A code that doesn't exist costs every try, and with two, an existing code
+// is missed about once in 600 reads. The known-codes list makes up for that,
+// because every search adds to it.
+const searchTries = 2
+
+// searchCodes reads every code in a search, with fewer tries per code.
+func searchCodes(m *monitor, codes []uint16) map[string]reading {
+	saved := m.tries
+	m.tries = searchTries
+	defer func() { m.tries = saved }()
+	return scanCodes(m, codes, true)
+}
+
 // scanCodes reads each code once, and keeps the ones that answer.
 func scanCodes(m *monitor, codes []uint16, progress bool) map[string]reading {
 	res := map[string]reading{}
@@ -76,7 +90,10 @@ func cmdScan(g globals, args []string) error {
 	defer s.close()
 	m := s.mons[0]
 	out := scanFile{Model: s.model(m), Time: time.Now().Format(time.RFC3339)}
-	out.Codes = scanCodes(m, prefixCodes(uint16(pre)), true)
+	out.Codes = searchCodes(m, prefixCodes(uint16(pre)))
+	if pre == gigabytePrefix {
+		addKnownCodes(out.Model, out.Codes)
+	}
 	return writeJSON(fs.Arg(0), out)
 }
 
@@ -159,6 +176,11 @@ func cmdDiff(a, b string) error {
 // cmdLearn finds the code behind a menu setting: it scans, waits for the
 // setting to be changed on the monitor, scans again, and shows the difference.
 func cmdLearn(g globals, args []string) error {
+	fs := flag.NewFlagSet("learn", flag.ContinueOnError)
+	rescan := fs.Bool("rescan", false, "search all 256 sub-addresses of e0 again, instead of using the codes that answered before")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
 	s, err := open(g, false)
 	if err != nil {
 		return err
@@ -167,13 +189,16 @@ func cmdLearn(g globals, args []string) error {
 	m := s.mons[0]
 	props := s.props(m)
 
-	fmt.Println("Finding the codes that answer (about 2 minutes)...")
-	base := scanCodes(m, prefixCodes(0xe0), true)
-	// Later rounds read only the codes that answered, and the standard ones.
-	var codes []uint16
-	for k := range base {
-		n, _ := strconv.ParseUint(k, 16, 16)
-		codes = append(codes, uint16(n))
+	// Later rounds read only the e0 codes that answer, and the standard ones.
+	model := s.model(m)
+	codes := loadKnownCodes(model)
+	if len(codes) == 0 || *rescan {
+		fmt.Println("Finding the codes that answer (about 3 minutes)...")
+		found := searchCodes(m, prefixCodes(gigabytePrefix))
+		addKnownCodes(model, found)
+		codes = loadKnownCodes(model)
+	} else {
+		fmt.Printf("Using the %d e0 codes that answered before, from %s; -rescan searches again.\n", len(codes), knownCodesPath(model))
 	}
 	for _, p := range props {
 		if p.Code <= 0xff && (p.Access == RW || p.Access == RO) {
@@ -181,7 +206,8 @@ func cmdLearn(g globals, args []string) error {
 		}
 	}
 	sort.Slice(codes, func(i, j int) bool { return codes[i] < codes[j] })
-	base = scanCodes(m, codes, false)
+	fmt.Println("Reading the current values...")
+	base := scanCodes(m, codes, false)
 
 	fmt.Println("Reading again, to find values that change on their own...")
 	noisy := map[string]bool{}

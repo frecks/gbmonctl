@@ -186,10 +186,16 @@ func parseTextReply(b []byte, code uint16) (string, error) {
 	return strings.TrimRight(string(t), "\x00 "), nil
 }
 
+// defaultTries is how many times a read is tried. A code that doesn't exist
+// gets the bridge's previous reply back, which can't be told apart from a
+// dropped request, so it uses every try.
+const defaultTries = 3
+
 type monitor struct {
-	dev  *hid.Device
-	info deviceInfo
-	last time.Time
+	dev   *hid.Device
+	info  deviceInfo
+	last  time.Time
+	tries int // how many times to try a read; 0 means defaultTries
 }
 
 func (m *monitor) Close() { m.dev.Close() }
@@ -235,8 +241,12 @@ func (m *monitor) readRaw(code uint16, parse func([]byte) error) error {
 	if code == gigabytePrefix {
 		return errBarePrefix
 	}
+	tries := m.tries
+	if tries <= 0 {
+		tries = defaultTries
+	}
 	var err error
-	for attempt := 0; attempt < 3; attempt++ {
+	for attempt := 0; attempt < tries; attempt++ {
 		if attempt > 0 {
 			time.Sleep(300 * time.Millisecond)
 		}

@@ -162,6 +162,17 @@ monitor's menu, and press Enter. It shows which codes changed. ~scan~ and
 ~diff~ do the same by hand. Settings that the monitor doesn't report, such as
 commands, can't be found this way.
 
+Searching all 256 sub-addresses takes about 3 minutes, mostly on the ones that
+don't exist: the bridge answers those with its previous reply, which looks the
+same as a dropped request, so each gets a second try. So gbmonctl keeps the
+sub-addresses that answered a search in ~$XDG_CACHE_HOME/gbmonctl/codes-MODEL.json~,
+and ~learn~ searches only when there's no list yet, or with ~-rescan~. With the
+list, ~learn~ is ready in about a minute, and each reading after a change takes
+about 30 seconds. Every search, including ~scan -prefix e0~, adds to the list.
+
+On the M34WQ, the System menu's Input Auto Switch, Auto Power Off, Standby
+Charge, and Resolution Notice changed no code in ~learn~, so they can't be read.
+
 On the M34WQ, these answer but have no name yet: ~e0 68~, ~6a~, ~6e~, ~70~,
 ~71~, ~72~, and ~73~ to ~7e~, which alternate 100 and 50 and look like six-axis
 colour hue and saturation. ~e0 68~ may be a bit mask of connected cables: it
@@ -207,10 +218,9 @@ model in ~e0 5e~, comes back longer: ~6e 8a 02 00 e0 5e ff M 3 4 W Q CHK~.
 * To do
 
 - Name the M34WQ settings that have no code yet: DCR, Display Mode, RGB PC
-  Range, Overscan, the HDR settings, PBP Mode, Mute, Input Auto Switch, Auto
-  Power Off, Standby Charge, Type-C Compatibility, USB Charge, Resolution
-  Notice, KVM on or off, Display Alignment, and Save and Load Settings. ~learn~
-  finds the readable ones.
+  Range, Overscan, the HDR settings, PBP Mode, Mute, Type-C Compatibility, KVM
+  on or off, Display Alignment, Save and Load Settings, and six-axis colour.
+  ~learn~ finds the readable ones.
 - Check the write-only commands on the M34WQ by watching the screen:
   ~display-switch~, ~audio-switch~, ~timer-set~, ~count~, and the Dashboard
   values.

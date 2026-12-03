@@ -258,3 +258,28 @@ func TestRefused(t *testing.T) {
 		t.Errorf("e0 d0 should be refused, got %v", err)
 	}
 }
+
+func TestKnownCodes(t *testing.T) {
+	t.Setenv("XDG_CACHE_HOME", t.TempDir())
+	if got := loadKnownCodes("M34WQ"); got != nil {
+		t.Errorf("no list yet: got %v", got)
+	}
+	addKnownCodes("M34WQ", map[string]reading{"e00e": {}, "e002": {}, "0010": {}})
+	addKnownCodes("M34WQ", map[string]reading{"e031": {}})
+	got := loadKnownCodes("M34WQ")
+	want := []uint16{0xe002, 0xe00e, 0xe031}
+	if len(got) != len(want) {
+		t.Fatalf("got %v, want %v", got, want)
+	}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Errorf("got %v, want %v: a second search adds, standard codes are left out", got, want)
+		}
+	}
+	if loadKnownCodes("M28U") != nil {
+		t.Error("lists are per model")
+	}
+	if p := knownCodesPath("A/B"); !strings.HasSuffix(p, "/codes-A_B.json") {
+		t.Errorf("unsafe model name gave path %q", p)
+	}
+}

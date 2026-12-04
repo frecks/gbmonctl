@@ -427,3 +427,39 @@ func TestSetSettleTimesOut(t *testing.T) {
 		t.Errorf("no answer through USB should suggest -via i2c, got %v", err)
 	}
 }
+
+func powerReply(v byte) []byte {
+	return []byte{0x6e, 0x88, 0x02, 0x00, 0xd6, 0x00, 0x00, 0x05, 0x00, v, 0x00}
+}
+
+func TestPowerModeReadsAs(t *testing.T) {
+	retryPause, settlePoll = time.Millisecond, time.Millisecond
+	defer func() { retryPause, settlePoll = 300*time.Millisecond, time.Second }()
+	props := propsFor("M34WQ")
+	p, _ := lookup(props, "power-mode")
+	empty := make([]byte, 12)
+	cases := []struct {
+		name    string
+		v       int
+		replies [][]byte
+	}{
+		// As on DP-2 on 2026-12-03: a range read, then the value it reports.
+		{"off reads standby", 4, [][]byte{powerReply(1), powerReply(2)}},
+		{"power-off reads off", 5, [][]byte{powerReply(1), powerReply(4)}},
+		// Waking: the old value, no answer while it starts, then on.
+		{"on after power-off", 1, [][]byte{powerReply(4), powerReply(4), empty, empty, empty, powerReply(1)}},
+	}
+	for _, c := range cases {
+		ch := &scripted{replies: c.replies}
+		m := &monitor{ch: ch, info: deviceInfo{I2C: true}}
+		if err := setProperty(m, props, p, c.v, setOptions{force: true}); err != nil {
+			t.Errorf("%s: %v", c.name, err)
+		}
+		if ch.writes != 1 {
+			t.Errorf("%s: wrote %d times", c.name, ch.writes)
+		}
+	}
+	if got := formatValue(p, 2); got != "standby (2)" {
+		t.Errorf("formatValue(2) = %q", got)
+	}
+}

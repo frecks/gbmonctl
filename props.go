@@ -84,9 +84,13 @@ type Property struct {
 	// as " s". Without one, a scaled value is shown as "50 (reads 100)".
 	ReadUnit string
 	Settle   time.Duration // after a write, the monitor doesn't answer for up to this long
-	Needs    []Need
-	Hazard   string // why a write needs -force; empty if it doesn't
-	Source   string
+	// ReadsAs maps a value written to the different value the monitor then
+	// reports, such as an M34WQ reading 2 after power-mode 4. From the model's
+	// notes.
+	ReadsAs map[int]int
+	Needs   []Need
+	Hazard  string // why a write needs -force; empty if it doesn't
+	Source  string
 	// NoMax says that the maximum the monitor reports means nothing, so show
 	// leaves it out.
 	NoMax bool
@@ -265,7 +269,8 @@ var baseProps = []Property{
 	{Name: "osd-lock", Code: 0xca, Group: "System", Access: RW, Hazard: "it can lock the monitor's buttons",
 		Desc: "MCCS OSD and button control", Source: "MCCS"},
 	{Name: "power-mode", Code: 0xd6, Group: "System", Access: RW, Hazard: "it can turn the monitor off",
-		Desc: "MCCS power mode: 1 on, 4 off", Source: "MCCS"},
+		Values: []string{"", "on", "standby", "suspend", "off", "power-off"}, Settle: 20 * time.Second,
+		Desc: "MCCS power mode: on, standby, suspend, off (sleep), or power-off (as the power button)", Source: "MCCS"},
 	{Name: "factory-reset", Code: 0x04, Group: "System", Access: Command, Min: 1, Max: 1,
 		Hazard: "it resets every setting, including the KVM pairing", Source: "MCCS"},
 	{Name: "reset-colour", Code: 0x08, Group: "System", Access: Command, Min: 1, Max: 1,
@@ -329,9 +334,10 @@ var refused = map[uint16]string{
 // modelNote records what a property was seen to do on one model.
 type modelNote struct {
 	Status     Status
-	Max        int      // overrides Max, when the model's range differs
-	Values     []string // overrides Values
-	NoReadBack bool     // the model takes writes, but always reports the same value
+	Max        int         // overrides Max, when the model's range differs
+	Values     []string    // overrides Values
+	NoReadBack bool        // the model takes writes, but always reports the same value
+	ReadsAs    map[int]int // see Property.ReadsAs
 	Note       string
 }
 
@@ -385,7 +391,7 @@ var modelNotes = map[string]map[string]modelNote{
 		"volume":               {Status: Answers},
 		"osd-language":         {Status: Answers},
 		"osd-lock":             {Status: Answers, Note: "reads 1 or 2, and flipped between them after most System-menu changes (Input Auto Switch, Auto Power Off, Standby Charge, LED Indicator, Mute, Type-C Compatibility), not after Resolution Notice or changes in other menus. What it holds is unclear"},
-		"power-mode":           {Status: Answers},
+		"power-mode":           {Status: Tested, ReadsAs: map[int]int{4: 2, 5: 4}, Note: "lists on, off, and power-off. On DP-2 over I2C on 2026-12-03: off (4) slept, read standby (2), and woke quickly with on; power-off (5) turned the monitor off, read off (4), and took longer to start with on. The monitor answered over I2C in both. standby and suspend changed nothing and read on"},
 		"colour-preset":        {Status: Answers, Note: "read 0x6, 7500 K, while colour-mode was normal"},
 		"gain-red":             {Status: Answers, Note: "reads 120 to 128 with a maximum of 100, so the range is unclear"},
 		"gain-green":           {Status: Answers, Note: "reads 120 to 128 with a maximum of 100, so the range is unclear"},
@@ -435,6 +441,9 @@ func propsFor(model string) []Property {
 			}
 			if n.Values != nil {
 				p.Values = n.Values
+			}
+			if n.ReadsAs != nil {
+				p.ReadsAs = n.ReadsAs
 			}
 			if n.NoReadBack && p.Access == RW {
 				p.Access = WO

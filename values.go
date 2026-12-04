@@ -193,7 +193,7 @@ func setProperty(m *monitor, props []Property, p Property, v int, o setOptions) 
 			}
 			return fmt.Errorf("%s: written, but it couldn't be read back: %w", p.Name, err)
 		}
-		if cur == v {
+		if readsAsWritten(p, v, cur) {
 			return nil
 		}
 		if attempt == 1 {
@@ -203,6 +203,16 @@ func setProperty(m *monitor, props []Property, p Property, v int, o setOptions) 
 			return err
 		}
 	}
+}
+
+// readsAsWritten reports whether cur is what the monitor reads after a write
+// of v: v itself, or the value the model's notes say it reads instead.
+func readsAsWritten(p Property, v, cur int) bool {
+	if cur == v {
+		return true
+	}
+	r, ok := p.ReadsAs[v]
+	return ok && r == cur
 }
 
 // settlePoll is the wait between reads while a write settles. A variable,
@@ -222,7 +232,7 @@ func readSettled(m *monitor, p Property, want int) (int, error) {
 		cur, _, err := readValue(m, p)
 		if err == nil {
 			last, answered = cur, true
-			if cur == want || p.Settle == 0 {
+			if readsAsWritten(p, want, cur) || p.Settle == 0 {
 				return cur, nil
 			}
 		}

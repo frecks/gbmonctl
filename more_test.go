@@ -444,10 +444,10 @@ func TestPowerModeReadsAs(t *testing.T) {
 		replies [][]byte
 	}{
 		// As on DP-2 on 2026-12-03: a range read, then the value it reports.
-		{"off reads standby", 4, [][]byte{powerReply(1), powerReply(2)}},
-		{"power-off reads off", 5, [][]byte{powerReply(1), powerReply(4)}},
+		{"standby reads 2", 4, [][]byte{powerReply(1), powerReply(2)}},
+		{"off reads 4", 5, [][]byte{powerReply(1), powerReply(4)}},
 		// Waking: the old value, no answer while it starts, then on.
-		{"on after power-off", 1, [][]byte{powerReply(4), powerReply(4), empty, empty, empty, powerReply(1)}},
+		{"on after off", 1, [][]byte{powerReply(4), powerReply(4), empty, empty, empty, powerReply(1)}},
 	}
 	for _, c := range cases {
 		ch := &scripted{replies: c.replies}
@@ -461,5 +461,30 @@ func TestPowerModeReadsAs(t *testing.T) {
 	}
 	if got := formatValue(p, 2); got != "standby (2)" {
 		t.Errorf("formatValue(2) = %q", got)
+	}
+}
+
+func TestPowerModeNames(t *testing.T) {
+	p, _ := lookup(propsFor("M34WQ"), "power-mode")
+	for name, want := range map[string]int{"on": 1, "standby": 4, "off": 5} {
+		if got, err := parseValue(p, name); err != nil || got != want {
+			t.Errorf("parseValue(%s) = %d, %v; want %d", name, got, err, want)
+		}
+	}
+	for v, want := range map[int]string{1: "on (1)", 2: "standby (2)", 4: "off (4)"} {
+		if got := formatValue(p, v); got != want {
+			t.Errorf("as read, %d shows as %q, want %q", v, got, want)
+		}
+	}
+	if got := formatWritten(p, 4); got != "standby (4)" {
+		t.Errorf("written, 4 shows as %q", got)
+	}
+	if !readsAsWritten(p, 4, 2) || readsAsWritten(p, 4, 4) {
+		t.Error("standby (4) should read as 2, and off's 4 isn't standby")
+	}
+	// Other models keep MCCS's names.
+	q, _ := lookup(propsFor(""), "power-mode")
+	if got, _ := parseValue(q, "power-off"); got != 5 {
+		t.Errorf("MCCS power-off = %d", got)
 	}
 }

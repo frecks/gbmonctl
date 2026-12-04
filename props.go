@@ -88,9 +88,12 @@ type Property struct {
 	// reports, such as an M34WQ reading 2 after power-mode 4. From the model's
 	// notes.
 	ReadsAs map[int]int
-	Needs   []Need
-	Hazard  string // why a write needs -force; empty if it doesn't
-	Source  string
+	// ReadValues labels values as the monitor reports them, when they
+	// differ from the values written, as with ReadsAs. Nil means Values.
+	ReadValues []string
+	Needs      []Need
+	Hazard     string // why a write needs -force; empty if it doesn't
+	Source     string
 	// NoMax says that the maximum the monitor reports means nothing, so show
 	// leaves it out.
 	NoMax bool
@@ -270,7 +273,7 @@ var baseProps = []Property{
 		Desc: "MCCS OSD and button control", Source: "MCCS"},
 	{Name: "power-mode", Code: 0xd6, Group: "System", Access: RW, Hazard: "it can turn the monitor off",
 		Values: []string{"", "on", "standby", "suspend", "off", "power-off"}, Settle: 20 * time.Second,
-		Desc: "MCCS power mode: on, standby, suspend, off (sleep), or power-off (as the power button)", Source: "MCCS"},
+		Desc: "MCCS power mode: on, standby, suspend, off (sleep), or power-off (as the power button). Models can name them differently", Source: "MCCS"},
 	{Name: "factory-reset", Code: 0x04, Group: "System", Access: Command, Min: 1, Max: 1,
 		Hazard: "it resets every setting, including the KVM pairing", Source: "MCCS"},
 	{Name: "reset-colour", Code: 0x08, Group: "System", Access: Command, Min: 1, Max: 1,
@@ -338,6 +341,7 @@ type modelNote struct {
 	Values     []string    // overrides Values
 	NoReadBack bool        // the model takes writes, but always reports the same value
 	ReadsAs    map[int]int // see Property.ReadsAs
+	ReadValues []string    // see Property.ReadValues
 	Note       string
 }
 
@@ -345,53 +349,57 @@ type modelNote struct {
 // e0 5e. An M34WQ was scanned on 2026-12-02: 68 sub-addresses of e0 answer.
 var modelNotes = map[string]map[string]modelNote{
 	"M34WQ": {
-		"kvm-switch":           {Status: Tested, Note: "with live pictures on both paired inputs, 1 switched the picture and USB both ways, four times, with USB on the other cable within 2 s, and 0 did nothing. With both upstreams paired with one input, 1 did nothing. With no signal on the new input, the monitor went back after about 8 s"},
-		"kvm-upstream":         {Status: Tested, Note: "matched the cable in every steady state, and can lag an input switch by a second. With no signal on one input, after KVM Wizard changes, it read Type-C for over a minute while USB stayed on USB-B"},
-		"kvm":                  {Status: Tested, Note: "turning KVM off in the menu read 0; writing 1 read back 1. With KVM off, USB stayed on the USB-B cable"},
-		"kvm-usb-b-input":      {Status: Tested, Note: "written dp and back to hdmi1"},
-		"kvm-type-c-input":     {Status: Answers, Note: "matched the KVM Wizard setting"},
-		"timer":                {Status: Answers},
-		"timer-pause":          {Status: Answers},
-		"timer-value":          {Status: Answers, Note: "reports a maximum of 9960, perhaps minutes*100+seconds"},
-		"counter":              {Status: Answers},
-		"counter-value":        {Status: Answers, Note: "maximum 100"},
-		"refresh":              {Status: Tested},
-		"timer-location":       {Status: Answers, NoReadBack: true, Note: "always reads 0,1 with a maximum of 0,18, even after writes and with the overlay on; whether writes move it isn't known"},
-		"crosshair":            {Status: Answers},
-		"dashboard":            {Status: Answers},
-		"dashboard-location":   {Status: Answers},
-		"aim-stabilizer":       {Status: Answers},
-		"black-equalizer":      {Status: Tested, Note: "matches the menu; menu 10 to 11 read 11, and writing 10 read back 10"},
-		"super-resolution":     {Status: Answers, Note: "0 to 4"},
-		"overdrive":            {Status: Answers, Note: "0 to 4"},
-		"freesync":             {Status: Answers},
-		"picture-mode":         {Status: Answers, Note: "0 to 9; the menu has Standard, FPS, RTS/RPG, Movie, Reader, sRGB, and Custom 1 to 3"},
-		"brightness":           {Status: Answers},
-		"contrast":             {Status: Answers},
-		"sharpness":            {Status: Answers},
-		"gamma":                {Status: Answers, Note: "matches the menu"},
-		"colour-mode":          {Status: Answers, Max: 4, Values: []string{"cool", "normal", "warm", "user", ""}, Note: "has a fifth value, 4, not yet named"},
-		"rgb-red":              {Status: Answers},
-		"rgb-green":            {Status: Answers},
-		"rgb-blue":             {Status: Answers},
-		"colour-vibrance":      {Status: Answers},
-		"low-blue-light":       {Status: Answers},
-		"hdr":                  {Status: Answers, Note: "maximum 4"},
-		"input":                {Status: Tested, Note: "writing hdmi1 and dp switched the input, and USB followed the KVM Wizard pairing. It follows input-source switches and display-switch swaps"},
-		"input-source":         {Status: Tested, Note: "0x0f and 0x11 switch the input, and USB follows the KVM Wizard pairing within 4 s. Reads 0x0f whatever the input; read input instead"},
-		"pip-mode":             {Status: Tested, Note: "the output reconnects, and the monitor doesn't answer for a few seconds"},
-		"pip-source":           {Status: Answers, Note: "reports a maximum of 2, but uses megabyte's numbering: it read dp (2) when display-switch put DisplayPort in the second picture. Writing it wasn't tested"},
-		"pip-size":             {Status: Tested, Note: "0 to 2"},
-		"pip-location":         {Status: Tested, Note: "0 to 3"},
-		"display-switch":       {Status: Tested, Note: "swapped DisplayPort and HDMI 1 in PbP; input and pip-source follow"},
-		"audio-source":         {Status: Answers},
-		"osd-transparency":     {Status: Tested, Note: "0 to 5"},
-		"osd-time":             {Status: Tested},
-		"led":                  {Status: Tested},
-		"volume":               {Status: Answers},
-		"osd-language":         {Status: Answers},
-		"osd-lock":             {Status: Answers, Note: "reads 1 or 2, and flipped between them after most System-menu changes (Input Auto Switch, Auto Power Off, Standby Charge, LED Indicator, Mute, Type-C Compatibility), not after Resolution Notice or changes in other menus. What it holds is unclear"},
-		"power-mode":           {Status: Tested, ReadsAs: map[int]int{4: 2, 5: 4}, Note: "lists on, off, and power-off. On DP-2 over I2C on 2026-12-03: off (4) slept, read standby (2), and woke quickly with on; power-off (5) turned the monitor off, read off (4), and took longer to start with on. The monitor answered over I2C in both. standby and suspend changed nothing and read on"},
+		"kvm-switch":         {Status: Tested, Note: "with live pictures on both paired inputs, 1 switched the picture and USB both ways, four times, with USB on the other cable within 2 s, and 0 did nothing. With both upstreams paired with one input, 1 did nothing. With no signal on the new input, the monitor went back after about 8 s"},
+		"kvm-upstream":       {Status: Tested, Note: "matched the cable in every steady state, and can lag an input switch by a second. With no signal on one input, after KVM Wizard changes, it read Type-C for over a minute while USB stayed on USB-B"},
+		"kvm":                {Status: Tested, Note: "turning KVM off in the menu read 0; writing 1 read back 1. With KVM off, USB stayed on the USB-B cable"},
+		"kvm-usb-b-input":    {Status: Tested, Note: "written dp and back to hdmi1"},
+		"kvm-type-c-input":   {Status: Answers, Note: "matched the KVM Wizard setting"},
+		"timer":              {Status: Answers},
+		"timer-pause":        {Status: Answers},
+		"timer-value":        {Status: Answers, Note: "reports a maximum of 9960, perhaps minutes*100+seconds"},
+		"counter":            {Status: Answers},
+		"counter-value":      {Status: Answers, Note: "maximum 100"},
+		"refresh":            {Status: Tested},
+		"timer-location":     {Status: Answers, NoReadBack: true, Note: "always reads 0,1 with a maximum of 0,18, even after writes and with the overlay on; whether writes move it isn't known"},
+		"crosshair":          {Status: Answers},
+		"dashboard":          {Status: Answers},
+		"dashboard-location": {Status: Answers},
+		"aim-stabilizer":     {Status: Answers},
+		"black-equalizer":    {Status: Tested, Note: "matches the menu; menu 10 to 11 read 11, and writing 10 read back 10"},
+		"super-resolution":   {Status: Answers, Note: "0 to 4"},
+		"overdrive":          {Status: Answers, Note: "0 to 4"},
+		"freesync":           {Status: Answers},
+		"picture-mode":       {Status: Answers, Note: "0 to 9; the menu has Standard, FPS, RTS/RPG, Movie, Reader, sRGB, and Custom 1 to 3"},
+		"brightness":         {Status: Answers},
+		"contrast":           {Status: Answers},
+		"sharpness":          {Status: Answers},
+		"gamma":              {Status: Answers, Note: "matches the menu"},
+		"colour-mode":        {Status: Answers, Max: 4, Values: []string{"cool", "normal", "warm", "user", ""}, Note: "has a fifth value, 4, not yet named"},
+		"rgb-red":            {Status: Answers},
+		"rgb-green":          {Status: Answers},
+		"rgb-blue":           {Status: Answers},
+		"colour-vibrance":    {Status: Answers},
+		"low-blue-light":     {Status: Answers},
+		"hdr":                {Status: Answers, Note: "maximum 4"},
+		"input":              {Status: Tested, Note: "writing hdmi1 and dp switched the input, and USB followed the KVM Wizard pairing. It follows input-source switches and display-switch swaps"},
+		"input-source":       {Status: Tested, Note: "0x0f and 0x11 switch the input, and USB follows the KVM Wizard pairing within 4 s. Reads 0x0f whatever the input; read input instead"},
+		"pip-mode":           {Status: Tested, Note: "the output reconnects, and the monitor doesn't answer for a few seconds"},
+		"pip-source":         {Status: Answers, Note: "reports a maximum of 2, but uses megabyte's numbering: it read dp (2) when display-switch put DisplayPort in the second picture. Writing it wasn't tested"},
+		"pip-size":           {Status: Tested, Note: "0 to 2"},
+		"pip-location":       {Status: Tested, Note: "0 to 3"},
+		"display-switch":     {Status: Tested, Note: "swapped DisplayPort and HDMI 1 in PbP; input and pip-source follow"},
+		"audio-source":       {Status: Answers},
+		"osd-transparency":   {Status: Tested, Note: "0 to 5"},
+		"osd-time":           {Status: Tested},
+		"led":                {Status: Tested},
+		"volume":             {Status: Answers},
+		"osd-language":       {Status: Answers},
+		"osd-lock":           {Status: Answers, Note: "reads 1 or 2, and flipped between them after most System-menu changes (Input Auto Switch, Auto Power Off, Standby Charge, LED Indicator, Mute, Type-C Compatibility), not after Resolution Notice or changes in other menus. What it holds is unclear"},
+		"power-mode": {Status: Tested,
+			Values:     []string{"", "on", "", "", "standby", "off"},
+			ReadsAs:    map[int]int{4: 2, 5: 4},
+			ReadValues: []string{"", "on", "standby", "", "off"},
+			Note:       "lists 1, 4, and 5 (MCCS on, off, and power-off), named here for what they do. On DP-2 over I2C on 2026-12-03: standby (4) slept, read 2, and woke quickly with on; off (5) turned the monitor off like its power button, read 4, and took longer to start with on. The monitor answered over I2C in both. 2 and 3 changed nothing and read on"},
 		"colour-preset":        {Status: Answers, Note: "read 0x6, 7500 K, while colour-mode was normal"},
 		"gain-red":             {Status: Answers, Note: "reads 120 to 128 with a maximum of 100, so the range is unclear"},
 		"gain-green":           {Status: Answers, Note: "reads 120 to 128 with a maximum of 100, so the range is unclear"},
@@ -444,6 +452,9 @@ func propsFor(model string) []Property {
 			}
 			if n.ReadsAs != nil {
 				p.ReadsAs = n.ReadsAs
+			}
+			if n.ReadValues != nil {
+				p.ReadValues = n.ReadValues
 			}
 			if n.NoReadBack && p.Access == RW {
 				p.Access = WO

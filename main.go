@@ -472,7 +472,7 @@ func cmdToggle(g globals, args []string) error {
 			continue
 		}
 		next := a
-		if cur == a {
+		if readsAsWritten(p, a, cur) {
 			next = b
 		}
 		if err := setProperty(m, props, p, next, setOptions{force: g.force, noVerify: g.noVerify}); err != nil {

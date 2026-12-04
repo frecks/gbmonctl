@@ -64,6 +64,15 @@ func encodeValue(p Property, v int) []byte {
 
 // formatValue shows a value as read.
 func formatValue(p Property, v int) string {
+	labels := p.Values
+	if p.ReadValues != nil {
+		labels = p.ReadValues
+	}
+	return formatLabelled(p, v, labels)
+}
+
+// formatLabelled shows a value with labels.
+func formatLabelled(p Property, v int, labels []string) string {
 	switch p.Format {
 	case Pair:
 		return fmt.Sprintf("%d,%d", v>>8, v&0xff)
@@ -82,8 +91,8 @@ func formatValue(p Property, v int) string {
 		}
 		return fmt.Sprintf("%d (%d%s)", v/p.Scale-p.Offset, v, p.ReadUnit)
 	}
-	if v >= 0 && v < len(p.Values) && p.Values[v] != "" {
-		return fmt.Sprintf("%s (%d)", p.Values[v], v)
+	if v >= 0 && v < len(labels) && labels[v] != "" {
+		return fmt.Sprintf("%s (%d)", labels[v], v)
 	}
 	return strconv.Itoa(v)
 }
@@ -92,6 +101,15 @@ func formatValue(p Property, v int) string {
 func formatWritten(p Property, v int) string {
 	if p.Scale > 0 {
 		return formatValue(p, (v+p.Offset)*p.Scale)
+	}
+	return formatLabelled(p, v, p.Values)
+}
+
+// formatCurrent shows a value that was read, in the units that set takes,
+// as readValue returns it.
+func formatCurrent(p Property, v int) string {
+	if p.Scale > 0 {
+		return formatWritten(p, v)
 	}
 	return formatValue(p, v)
 }
@@ -130,7 +148,7 @@ func checkNeeds(m *monitor, props []Property, p Property) error {
 			match = match || cur == v
 		}
 		if match == n.Not {
-			return fmt.Errorf("%s works %s; %s is %s", p.Name, n.Why, dep.Name, formatWritten(dep, cur))
+			return fmt.Errorf("%s works %s; %s is %s", p.Name, n.Why, dep.Name, formatCurrent(dep, cur))
 		}
 	}
 	return nil
@@ -197,7 +215,7 @@ func setProperty(m *monitor, props []Property, p Property, v int, o setOptions) 
 			return nil
 		}
 		if attempt == 1 {
-			return fmt.Errorf("%s: wrote %s, but the monitor reads %s", p.Name, formatWritten(p, v), formatWritten(p, cur))
+			return fmt.Errorf("%s: wrote %s, but the monitor reads %s", p.Name, formatWritten(p, v), formatCurrent(p, cur))
 		}
 		if err := m.writeVCP(p.Code, encodeValue(p, v)); err != nil {
 			return err
@@ -208,11 +226,13 @@ func setProperty(m *monitor, props []Property, p Property, v int, o setOptions) 
 // readsAsWritten reports whether cur is what the monitor reads after a write
 // of v: v itself, or the value the model's notes say it reads instead.
 func readsAsWritten(p Property, v, cur int) bool {
-	if cur == v {
-		return true
+	// When the model reads v as something else, v itself means another
+	// value as read: an M34WQ written standby (4) reads 2, and reads 4 when
+	// it's off.
+	if r, ok := p.ReadsAs[v]; ok {
+		return cur == r
 	}
-	r, ok := p.ReadsAs[v]
-	return ok && r == cur
+	return cur == v
 }
 
 // settlePoll is the wait between reads while a write settles. A variable,

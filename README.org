@@ -7,6 +7,14 @@ over their USB control device, the Realtek HID bridge (USB ID ~0bda:1100~) that
 Gigabyte's OSD Sidekick app uses, or on Linux over the video cable's DDC/CI
 channel.
 
+*Experimental.* This fork has been used on two Gigabyte M34WQs, on one Linux
+computer, from 2026-12-02 to 2026-12-03. Of its 100 properties, 29 have been
+written and read back on an M34WQ (status ~tested~ in ~gbmonctl props~), 51
+only answer a read, and 20 haven't been tried. Other models, macOS, and Windows
+haven't been tested, and it hasn't been built for macOS. Commands, property
+names, and values may still change. Writes can change any setting the
+on-screen menu can, so check ~gbmonctl props~ and use ~-n~ (dry run) first.
+
 This is a fork of [[https://github.com/kelvie/gbmonctl][kelvie/gbmonctl]], extended to cover the on-screen menu of
 the Gigabyte M34WQ. It adds:
 
